@@ -78,6 +78,46 @@ public class CliOptionsTests
     }
 
     [Fact]
+    public void Keep_trees_is_a_flag_without_a_value_and_defaults_to_false()
+    {
+        Assert.False(CliOptions.Parse(Valid()).KeepTrees);
+        Assert.True(CliOptions.Parse(Valid("--keep-trees")).KeepTrees);
+
+        // Anywhere on the line, between other flags too: it consumes nothing that follows.
+        var args = new[] { "--repo", "r", "--keep-trees", "--base", Hex, "--head", "abcdef1", "--out", "o" };
+        var options = CliOptions.Parse(args);
+        Assert.True(options.KeepTrees);
+        Assert.Equal("r", options.Repo);
+        Assert.Equal(Hex, options.Base);
+    }
+
+    [Fact]
+    public void Keep_trees_given_twice_or_followed_by_a_stray_token_is_an_error()
+    {
+        var twice = Assert.Throws<VdiffException>(() => CliOptions.Parse(Valid("--keep-trees", "--keep-trees")));
+        Assert.Equal("--keep-trees may be given only once", twice.Message);
+
+        var stray = Assert.Throws<VdiffException>(() => CliOptions.Parse(Valid("--keep-trees", "stray")));
+        Assert.StartsWith("unknown argument 'stray'", stray.Message);
+    }
+
+    [Fact]
+    public void A_flag_that_needs_a_value_is_not_given_keep_trees_as_its_value()
+    {
+        var args = new[] { "--repo", "r", "--base", Hex, "--head", "abcdef1", "--out", "--keep-trees" };
+
+        var error = Assert.Throws<VdiffException>(() => CliOptions.Parse(args));
+
+        Assert.Equal("--out needs a value", error.Message);
+    }
+
+    [Fact]
+    public void The_usage_text_names_keep_trees()
+    {
+        Assert.Contains("--keep-trees", CliOptions.Usage);
+    }
+
+    [Fact]
     public void Blank_names_must_be_ascii_identifiers_and_limits_hold()
     {
         Assert.Throws<VdiffException>(() => CliOptions.Parse(Valid("--blank", "1ABC")));

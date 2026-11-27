@@ -102,6 +102,57 @@ public class DeterminismTests
     }
 
     [Fact]
+    public void Trees_exported_under_two_different_parents_give_identical_canonical_files_and_no_file_names_either_directory()
+    {
+        using var repo = new SyntheticRepo();
+        var (baseId, headId) = Build(repo);
+        var parentA = Path.Combine(repo.Root, "trees-a");
+        var parentB = Path.Combine(repo.Root, "deeper", "trees-b");
+
+        var first = RunWithTreesUnder(repo, baseId, headId, "out-a", parentA);
+        var second = RunWithTreesUnder(repo, baseId, headId, "out-b", parentB);
+
+        foreach (var name in OutputWriter.CanonicalFileNames)
+        {
+            Assert.Equal(
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(first, name)))),
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(second, name)))));
+        }
+
+        foreach (var file in FileNames)
+        {
+            foreach (var dir in new[] { first, second })
+            {
+                var text = File.ReadAllText(Path.Combine(dir, file));
+                foreach (var parent in new[] { parentA, parentB })
+                {
+                    Assert.DoesNotContain(parent, text, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain(parent.Replace('\\', '/'), text, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain(parent.Replace("\\", "\\\\", StringComparison.Ordinal), text, StringComparison.OrdinalIgnoreCase);
+                }
+
+                Assert.DoesNotContain(TreeWorkspace.DirectoryPrefix, text, StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Empty(Directory.GetFileSystemEntries(parentA));
+        Assert.Empty(Directory.GetFileSystemEntries(parentB));
+    }
+
+    static string RunWithTreesUnder(SyntheticRepo repo, string baseId, string headId, string outName, string treesParent)
+    {
+        var outDir = Path.Combine(repo.Root, outName);
+        var args = new List<string> { "--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", outDir };
+        args.AddRange(BlankFlags);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var exit = CliApp.Run(args, stdout, stderr, new CliHooks(TreesParent: treesParent));
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal(0, exit);
+        return outDir;
+    }
+
+    [Fact]
     public void Reversing_the_order_of_repeated_blank_flags_gives_identical_files()
     {
         using var repo = new SyntheticRepo();

@@ -72,9 +72,11 @@ public static class CliApp
     {
         // Declared before the try so the finally block can finish the exported trees on every exit path (T-03-01).
         TreeWorkspace? workspace = null;
+        var keepTrees = false;
         try
         {
             var options = CliOptions.Parse(args);
+            keepTrees = options.KeepTrees;
             if (options.Help)
             {
                 stdout.Write(CliOptions.Usage);
@@ -144,9 +146,10 @@ public static class CliApp
         }
         finally
         {
-            // The trees are deleted on success and on failure; only the operator's flag keeps them.
-            // The line goes to stdout: a success run must keep stderr empty.
-            var line = workspace?.Finish(false);
+            // The trees are deleted on success and on failure; only the operator's flag keeps them (and then
+            // prints their path, on a failed run too: useful for diagnosis). The line goes to stdout:
+            // a success run must keep stderr empty.
+            var line = workspace?.Finish(keepTrees);
             if (line is not null)
             {
                 stdout.Write(line);
