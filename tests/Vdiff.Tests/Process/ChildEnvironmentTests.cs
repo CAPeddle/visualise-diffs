@@ -90,6 +90,7 @@ public class ChildEnvironmentTests
 
             var response = CppSidecar.Extract([], [], new SidecarCommand(FakeSidecarPath, []), limits);
 
+            Assert.NotNull(response.Files);
             Assert.Empty(response.Files);
             var dump = File.ReadAllText(dumpFile);
             Assert.DoesNotContain("SYSTEM_ACCESSTOKEN", dump, StringComparison.OrdinalIgnoreCase);
