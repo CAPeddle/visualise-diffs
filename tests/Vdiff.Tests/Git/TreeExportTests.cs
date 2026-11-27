@@ -259,6 +259,31 @@ public class TreeExportTests
         Assert.Empty(result.Written);
     }
 
+    [Fact]
+    public void Export_skips_an_entry_that_is_not_a_blob_and_never_replaces_an_existing_file()
+    {
+        using var repo = new SyntheticRepo();
+        var blob = repo.WriteBlob("from git\n");
+        repo.Commit("seed");
+        var root = Path.Combine(repo.Root, "export");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "taken.h"), "already here\n");
+        var listing = new TreeListing(
+            Oid('a'),
+            [
+                new TreeEntry("odd", "040000", "tree", blob, 9, true),
+                new TreeEntry("taken.h", "100644", "blob", blob, 9, true),
+            ]);
+
+        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default);
+
+        Assert.Equal(
+            [new ExportSkip("odd", ExportReasons.NotABlob), new ExportSkip("taken.h", ExportReasons.PathInvalidOnOs)],
+            result.Skipped);
+        Assert.Empty(result.Written);
+        Assert.Equal("already here\n", File.ReadAllText(Path.Combine(root, "taken.h")));
+    }
+
     // ---- Export: chunks, ids, missing objects ----
 
     [Theory]

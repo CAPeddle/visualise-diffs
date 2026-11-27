@@ -133,7 +133,7 @@ public class GitObjectReaderTests
 
     // ---- argument builders ----
 
-    public static TheoryData<string> BuilderNames() => new() { "version", "resolve", "diff-tree", "batch-check", "batch" };
+    public static TheoryData<string> BuilderNames() => new() { "version", "resolve", "diff-tree", "ls-tree", "batch" };
 
     [Theory]
     [MemberData(nameof(BuilderNames))]
@@ -145,7 +145,7 @@ public class GitObjectReaderTests
             "version" => GitObjectReader.VersionArguments(),
             "resolve" => GitObjectReader.ResolveCommitArguments("repo", id),
             "diff-tree" => GitObjectReader.DiffTreeArguments("repo", id, id),
-            "batch-check" => GitObjectReader.CatFileBatchCheckArguments("repo"),
+            "ls-tree" => TreeExporter.ListTreeArguments("repo", id),
             _ => GitObjectReader.CatFileBatchArguments("repo"),
         };
 
@@ -323,117 +323,6 @@ public class GitObjectReaderTests
     public void ParseDiffTree_rejects_a_truncated_record()
     {
         Assert.Throws<VdiffException>(() => GitObjectReader.ParseDiffTree(Raw($":100644 100644 {new string('a', 40)} ")));
-    }
-
-    // ---- ReadBlobs ----
-
-    [Fact]
-    public void ReadBlobs_returns_the_exact_stored_bytes_without_filters()
-    {
-        using var repo = new SyntheticRepo();
-        var binary = new byte[] { 0, 1, 2, 255, 254, 10, 13, 10, 0 };
-        repo.Write("crlf.h", "a\r\nb\r\n");
-        repo.Write("bin.cpp", binary);
-        repo.Write("empty.h", "");
-        repo.Commit("one");
-        var reader = new GitObjectReader(repo.RepoDir);
-
-        var result = reader.ReadBlobs(
-        [
-            new BlobRequest("bin.cpp", BlobId(repo, "bin.cpp")),
-            new BlobRequest("crlf.h", BlobId(repo, "crlf.h")),
-            new BlobRequest("empty.h", BlobId(repo, "empty.h")),
-        ]);
-
-        Assert.Empty(result.Unmodelled);
-        Assert.Equal(["bin.cpp", "crlf.h", "empty.h"], result.Blobs.Select(b => b.Path));
-        Assert.Equal(binary, result.Blobs[0].Bytes);
-        Assert.Equal(Encoding.ASCII.GetBytes("a\r\nb\r\n"), result.Blobs[1].Bytes);
-        Assert.Empty(result.Blobs[2].Bytes);
-    }
-
-    [Fact]
-    public void ReadBlobs_marks_a_blob_over_the_cap_as_too_large_without_reading_it()
-    {
-        using var repo = new SyntheticRepo();
-        repo.Write("small.h", "tiny\n");
-        repo.Write("big.h", new string('x', 100));
-        repo.Commit("one");
-        var reader = new GitObjectReader(repo.RepoDir);
-
-        var result = reader.ReadBlobs(
-            [new BlobRequest("big.h", BlobId(repo, "big.h")), new BlobRequest("small.h", BlobId(repo, "small.h"))],
-            maxBlobBytes: 50);
-
-        Assert.Equal(["small.h"], result.Blobs.Select(b => b.Path));
-        var skipped = Assert.Single(result.Unmodelled);
-        Assert.Equal(("big.h", "too-large"), (skipped.Path, skipped.Reason));
-    }
-
-    [Fact]
-    public void ReadBlobs_marks_a_missing_object_as_object_missing()
-    {
-        using var repo = new SyntheticRepo();
-        repo.Write("keep.h", "keep\n");
-        repo.Write("lost.h", "lost\n");
-        repo.Commit("one");
-        var lost = BlobId(repo, "lost.h");
-        var loose = Path.Combine(repo.RepoDir, ".git", "objects", lost[..2], lost[2..]);
-        File.SetAttributes(loose, FileAttributes.Normal);
-        File.Delete(loose);
-        var reader = new GitObjectReader(repo.RepoDir);
-
-        var result = reader.ReadBlobs(
-            [new BlobRequest("keep.h", BlobId(repo, "keep.h")), new BlobRequest("lost.h", lost)]);
-
-        Assert.Equal(["keep.h"], result.Blobs.Select(b => b.Path));
-        var skipped = Assert.Single(result.Unmodelled);
-        Assert.Equal(("lost.h", "object-missing"), (skipped.Path, skipped.Reason));
-    }
-
-    [Fact]
-    public void ReadBlobs_stops_accepting_once_the_total_budget_would_be_passed()
-    {
-        using var repo = new SyntheticRepo();
-        repo.Write("a.h", "aaaaaa");
-        repo.Write("b.h", "bbbbbb");
-        repo.Write("c.h", "cccccc");
-        repo.Write("d.h", "d");
-        repo.Commit("one");
-        var reader = new GitObjectReader(repo.RepoDir);
-        var entries = new[] { "a.h", "b.h", "c.h", "d.h" }.Select(p => new BlobRequest(p, BlobId(repo, p))).ToList();
-
-        var result = reader.ReadBlobs(entries, maxBlobBytes: 100, maxTotalBytes: 13);
-
-        Assert.Equal(["a.h", "b.h"], result.Blobs.Select(b => b.Path));
-        // c.h does not fit, and d.h (1 byte, which would fit) is dropped too: every later entry in path order.
-        Assert.Equal([("c.h", "total-too-large"), ("d.h", "total-too-large")], result.Unmodelled.Select(u => (u.Path, u.Reason)));
-    }
-
-    [Fact]
-    public void ReadBlobs_refuses_an_id_that_is_not_hex_or_is_all_zero()
-    {
-        using var repo = new SyntheticRepo();
-        repo.Write("a.h", "a\n");
-        repo.Commit("one");
-        var reader = new GitObjectReader(repo.RepoDir);
-
-        Assert.Throws<VdiffException>(() => reader.ReadBlobs([new BlobRequest("a.h", "HEAD:a.h")]));
-        Assert.Throws<VdiffException>(() => reader.ReadBlobs([new BlobRequest("a.h", Zero40)]));
-    }
-
-    [Fact]
-    public void ReadBlobs_with_no_entries_returns_nothing()
-    {
-        using var repo = new SyntheticRepo();
-        repo.Write("a.h", "a\n");
-        repo.Commit("one");
-        var reader = new GitObjectReader(repo.RepoDir);
-
-        var result = reader.ReadBlobs([]);
-
-        Assert.Empty(result.Blobs);
-        Assert.Empty(result.Unmodelled);
     }
 
     // ---- ToplevelOrGitDir ----
