@@ -63,6 +63,7 @@ public static class Canonical
             .OrderBy(e => e.Name, StringComparer.Ordinal)
             .ThenBy(e => JsonSerializer.Serialize(e, OutputWriter.JsonOptions), StringComparer.Ordinal)
             .ToList(),
+        OtherMergeBases = meta.OtherMergeBases is null ? null : SortedValues(meta.OtherMergeBases),
     };
 
     static List<string> SortedValues(IEnumerable<string> values) =>

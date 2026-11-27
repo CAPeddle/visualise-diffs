@@ -12,12 +12,17 @@ public sealed record ExtractorRun(string Name, IReadOnlyList<ToolVersion> Tools)
 /// Facts that vary between runs over identical trees (commit ids, tool versions). Never part of the
 /// canonical files; written to run.meta.json.
 /// </summary>
+/// <param name="OtherMergeBases">
+/// Every merge base git found besides <c>BaseCommit</c>, ordered ordinally; null when there was one.
+/// Never an empty list. Declaration order is JSON order, so this stays last.
+/// </param>
 public sealed record RunMeta(
     string Schema,
     string VdiffVersion,
     string BaseCommit,
     string HeadCommit,
-    IReadOnlyList<ExtractorRun> Extractors)
+    IReadOnlyList<ExtractorRun> Extractors,
+    IReadOnlyList<string>? OtherMergeBases = null)
 {
     public const string SchemaName = "vdiff-run-meta/v1";
 

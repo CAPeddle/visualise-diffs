@@ -67,7 +67,21 @@ public class CanonicalSerialisationTests
         Assert.Contains("MemberDiff.ModifiersBefore", reachable);
         Assert.Contains("MemberDiff.ModifiersAfter", reachable);
         Assert.Contains("RunMeta.Extractors", reachable);
+        Assert.Contains("RunMeta.OtherMergeBases", reachable);
         Assert.Contains("DiffFile.Edges", reachable);
+    }
+
+    [Fact]
+    public void Other_merge_bases_is_omitted_when_null_and_written_in_ordinal_order_otherwise()
+    {
+        var meta = ContractSamples.FullMeta();
+        var without = OutputWriter.Serialize(meta with { OtherMergeBases = null });
+        Assert.DoesNotContain("other_merge_bases", without, StringComparison.Ordinal);
+
+        var c = new string('c', 40);
+        var d = new string('d', 40);
+        var with = OutputWriter.Serialize(meta with { OtherMergeBases = [d, c] });
+        Assert.Contains($"\"other_merge_bases\":[\"{c}\",\"{d}\"]", with.Replace(" ", string.Empty, StringComparison.Ordinal).Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
     }
 
     static SidecarMember MemberOf(string key, int start) =>
