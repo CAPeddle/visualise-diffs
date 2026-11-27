@@ -92,6 +92,23 @@ switch (mode)
         Reply("[]");
         return 0;
 
+    case "dump-env":
+        // Writes every environment variable as name=value lines, ordinally sorted, to the file
+        // named by FAKE_SIDECAR_ENV_FILE, then replies like ok-empty (plan 03-03).
+        var envFile = Environment.GetEnvironmentVariable("FAKE_SIDECAR_ENV_FILE");
+        if (!string.IsNullOrEmpty(envFile))
+        {
+            var lines = Environment.GetEnvironmentVariables()
+                .Cast<System.Collections.DictionaryEntry>()
+                .Select(e => $"{e.Key}={e.Value}")
+                .ToList();
+            lines.Sort(StringComparer.Ordinal);
+            File.WriteAllLines(envFile, lines);
+        }
+
+        Reply("[]");
+        return 0;
+
     case "ok-empty-after-delay":
         // Keeps a real vdiff run busy for FAKE_SIDECAR_DELAY_MS (5000 when unset or not a
         // non-negative integer), then succeeds with an empty file list, as ok-empty does.

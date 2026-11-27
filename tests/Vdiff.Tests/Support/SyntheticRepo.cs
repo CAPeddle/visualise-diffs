@@ -40,6 +40,7 @@ public sealed class SyntheticRepo : IDisposable
         _env["GIT_AUTHOR_EMAIL"] = "author@example.invalid";
         _env["GIT_COMMITTER_NAME"] = "Synthetic Committer";
         _env["GIT_COMMITTER_EMAIL"] = "committer@example.invalid";
+        _env["GIT_MERGE_AUTOEDIT"] = "no";
 
         Git("init", "-q", "-b", "main");
         Git("config", "core.autocrlf", "false");
@@ -47,13 +48,17 @@ public sealed class SyntheticRepo : IDisposable
     }
 
     /// <summary>Runs git in the work tree and returns stdout; a non-zero exit throws.</summary>
-    public string Git(params string[] args)
+    public string Git(params string[] args) => GitIn(RepoDir, args);
+
+    /// <summary>Runs git in another directory (a clone, say) with the same environment; a non-zero exit throws.</summary>
+    public string GitIn(string directory, params string[] args) =>
+        Checked(RunGit(directory, args, null), string.Join(' ', args));
+
+    static string Checked(ProcessResult result, string what)
     {
-        var result = RunGit(RepoDir, args, null);
         if (result.ExitCode != 0)
         {
-            throw new InvalidOperationException(
-                $"git {string.Join(' ', args)} exited {result.ExitCode}: {result.StderrTail}");
+            throw new InvalidOperationException($"git {what} exited {result.ExitCode}: {result.StderrTail}");
         }
 
         return result.StdoutText;
@@ -65,6 +70,15 @@ public sealed class SyntheticRepo : IDisposable
         full.AddRange(args);
         var limits = new ProcessLimits(TimeSpan.FromSeconds(120), 256L * 1024 * 1024, 1024 * 1024);
         return BoundedProcess.Run("git", full, limits, stdin, _env);
+    }
+
+    /// <summary>Moves the synthetic clock one minute on, so every commit gets its own timestamp (distinct merge bases and ids).</summary>
+    void AdvanceClock()
+    {
+        _commitCount++;
+        var when = FirstCommitTime.AddMinutes(_commitCount).ToString("yyyy-MM-ddTHH:mm:sszzz");
+        _env["GIT_AUTHOR_DATE"] = when;
+        _env["GIT_COMMITTER_DATE"] = when;
     }
 
     /// <summary>Writes a file (LF content is stored as given) and stages it.</summary>
@@ -92,10 +106,7 @@ public sealed class SyntheticRepo : IDisposable
     /// </summary>
     public string Commit(string message)
     {
-        _commitCount++;
-        var when = FirstCommitTime.AddMinutes(_commitCount).ToString("yyyy-MM-ddTHH:mm:sszzz");
-        _env["GIT_AUTHOR_DATE"] = when;
-        _env["GIT_COMMITTER_DATE"] = when;
+        AdvanceClock();
         Git("commit", "-q", "--allow-empty", "-m", message);
         return Git("rev-parse", "HEAD").Trim();
     }
@@ -132,6 +143,92 @@ public sealed class SyntheticRepo : IDisposable
     /// </summary>
     public void AddCacheInfo(string mode, string oid, string path) =>
         Git("update-index", "--add", "--cacheinfo", $"{mode},{oid},{path}");
+
+    /// <summary>
+    /// Stores a tree by plumbing (<c>mktree</c>) and returns its id. <paramref name="entries"/> holds one
+    /// <c>&lt;mode&gt; &lt;type&gt; &lt;oid&gt;TAB&lt;name&gt;</c> line per entry, LF-separated; the names may be
+    /// ones git's own checks would refuse (<c>..</c>, <c>.git</c>), which is the point.
+    /// </summary>
+    public string WriteTree(string entries)
+    {
+        var text = entries.EndsWith('\n') || entries.Length == 0 ? entries : entries + "\n";
+        return Checked(RunGit(RepoDir, ["mktree"], new UTF8Encoding(false).GetBytes(text)), "mktree").Trim();
+    }
+
+    /// <summary>
+    /// Stores a tree from raw <c>mktree -z</c> input: NUL-terminated <c>&lt;mode&gt; &lt;type&gt; &lt;oid&gt;TAB&lt;name&gt;</c>
+    /// records, so a name can hold bytes that are not UTF-8.
+    /// </summary>
+    public string WriteTreeRaw(byte[] entries) =>
+        Checked(RunGit(RepoDir, ["mktree", "-z"], entries), "mktree -z").Trim();
+
+    /// <summary>Commits any tree with any parents, without touching the index or HEAD. The commit gets its own timestamp.</summary>
+    public string CommitTree(string tree, string message, params string[] parents)
+    {
+        AdvanceClock();
+        var args = new List<string> { "commit-tree", tree };
+        foreach (var parent in parents)
+        {
+            args.Add("-p");
+            args.Add(parent);
+        }
+
+        args.Add("-m");
+        args.Add(message);
+        return Checked(RunGit(RepoDir, args, null), "commit-tree").Trim();
+    }
+
+    /// <summary>Merges <paramref name="otherRef"/> into the checked-out branch with a merge commit of its own timestamp; returns the new HEAD.</summary>
+    public string Merge(string otherRef, string message)
+    {
+        AdvanceClock();
+        Git("merge", "--no-ff", "--no-edit", "-q", "-m", message, otherRef);
+        return Git("rev-parse", "HEAD").Trim();
+    }
+
+    /// <summary>Creates a branch at <paramref name="startPoint"/> without checking it out.</summary>
+    public void Branch(string name, string startPoint) => Git("branch", name, startPoint);
+
+    /// <summary>Points a ref at an object id; <c>refs/remotes/origin/main</c> can be made without any remote.</summary>
+    public void UpdateRef(string reference, string id) => Git("update-ref", reference, id);
+
+    /// <summary>True when <c>cat-file -e</c> finds the object in <paramref name="directory"/>; never throws for a missing one (lazy fetch is off).</summary>
+    public bool HasObject(string directory, string oid) =>
+        RunGit(directory, ["cat-file", "-e", oid], null).ExitCode == 0;
+
+    /// <summary>
+    /// A bare clone of the work tree through a <c>file://</c> address (a plain local path would ignore
+    /// the filter), at <c>Root/&lt;name&gt;</c>. <paramref name="filter"/> such as <c>blob:none</c> makes it
+    /// partial. The server side of the filter needs <c>uploadpack.allowFilter</c>, which goes into the
+    /// sandbox's own global configuration, not the source repository's: a local clone strips
+    /// <c>GIT_CONFIG_*</c> variables from the upload-pack child, so the environment cannot carry it,
+    /// and the source repository stays byte-for-byte unchanged.
+    /// </summary>
+    public string CloneBare(string name, string? filter = null)
+    {
+        var target = Path.Combine(Root, name);
+        var args = new List<string> { "clone", "-q", "--bare", "--no-local" };
+        if (filter is not null)
+        {
+            Git("config", "--global", "uploadpack.allowFilter", "true");
+            args.Add("--filter=" + filter);
+        }
+
+        args.Add(new Uri(RepoDir).AbsoluteUri);
+        args.Add(target);
+        Checked(RunGit(Root, args, null), "clone --bare");
+        return target;
+    }
+
+    /// <summary>A depth-limited clone of one branch through a <c>file://</c> address, at <c>Root/&lt;name&gt;</c>.</summary>
+    public string CloneShallow(string name, int depth, string branch)
+    {
+        var target = Path.Combine(Root, name);
+        Checked(
+            RunGit(Root, ["clone", "-q", "--depth=" + depth.ToString(System.Globalization.CultureInfo.InvariantCulture), "--branch", branch, new Uri(RepoDir).AbsoluteUri, target], null),
+            "clone --depth");
+        return target;
+    }
 
     public void Dispose()
     {
