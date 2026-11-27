@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Vdiff.Core;
 using Vdiff.Core.Process;
 
@@ -198,6 +199,165 @@ public class SupportTests
         }
 
         Assert.False(Directory.Exists(root));
+    }
+
+    // ---- SyntheticRepo: scripted history shapes (plan 03-03) ----
+
+    [Fact]
+    public void WriteTree_with_hostile_names_commits_a_tree_that_lists_all_of_them()
+    {
+        using var repo = new SyntheticRepo();
+        var blob = repo.WriteBlob("x\n");
+        var tree = repo.WriteTree(string.Join('\n',
+            $"100644 blob {blob}\t..",
+            $"100644 blob {blob}\t.git",
+            $"100644 blob {blob}\tUpper.h",
+            $"100644 blob {blob}\tupper.h"));
+
+        var commit = repo.CommitTree(tree, "hostile");
+        var names = repo.Git("ls-tree", "--name-only", commit).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+        Assert.Equal(40, commit.Length);
+        Assert.Equal(new[] { "..", ".git", "Upper.h", "upper.h" }, names);
+    }
+
+    [Fact]
+    public void WriteTreeRaw_accepts_an_entry_name_that_is_not_utf8()
+    {
+        using var repo = new SyntheticRepo();
+        var blob = repo.WriteBlob("x\n");
+        var record = new List<byte>(Encoding.ASCII.GetBytes($"100644 blob {blob}\t"));
+        record.AddRange([0x61, 0xFF, 0xFE, 0x62]);
+        record.Add(0);
+
+        var tree = repo.WriteTreeRaw(record.ToArray());
+
+        Assert.Equal(40, tree.Length);
+        Assert.Equal("tree", repo.Git("cat-file", "-t", tree).Trim());
+        Assert.Equal("1", repo.Git("cat-file", "-p", tree).Split('\n', StringSplitOptions.RemoveEmptyEntries).Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void CommitTree_records_every_parent_given()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.txt", "a\n");
+        var first = repo.Commit("one");
+        repo.Write("b.txt", "b\n");
+        var second = repo.Commit("two");
+        var tree = repo.Git("rev-parse", "HEAD^{tree}").Trim();
+
+        var merge = repo.CommitTree(tree, "both", first, second);
+
+        Assert.Equal($"{merge} {first} {second}", repo.Git("rev-list", "--parents", "-n", "1", merge).Trim());
+    }
+
+    [Fact]
+    public void Two_merges_from_identical_states_get_different_commit_ids()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.txt", "a\n");
+        var root = repo.Commit("root");
+        repo.Branch("side", "main");
+        repo.Checkout("side");
+        repo.Write("side.txt", "s\n");
+        repo.Commit("side work");
+        repo.Checkout("main");
+        repo.Write("main.txt", "m\n");
+        var before = repo.Commit("main work");
+
+        var firstMerge = repo.Merge("side", "merge side");
+        repo.Git("reset", "-q", "--hard", before);
+        var secondMerge = repo.Merge("side", "merge side");
+
+        Assert.NotEqual(root, before);
+        Assert.NotEqual(firstMerge, secondMerge);
+    }
+
+    [Fact]
+    public void A_criss_cross_history_has_two_merge_bases()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("base.txt", "base\n");
+        repo.Commit("base");
+        repo.Branch("left", "main");
+        repo.Branch("right", "main");
+        repo.Checkout("left");
+        repo.Write("left.txt", "l\n");
+        var leftTip = repo.Commit("left work");
+        repo.Checkout("right");
+        repo.Write("right.txt", "r\n");
+        var rightTip = repo.Commit("right work");
+
+        var rightMerged = repo.Merge(leftTip, "right takes left");
+        repo.Checkout("left");
+        var leftMerged = repo.Merge(rightTip, "left takes right");
+
+        var bases = repo.Git("merge-base", "--all", leftMerged, rightMerged).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, bases.Length);
+        Assert.Contains(leftTip, bases);
+        Assert.Contains(rightTip, bases);
+    }
+
+    [Fact]
+    public void A_blob_none_bare_clone_has_the_commit_but_not_the_blob_and_leaves_the_source_alone()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.txt", "content only the blob holds\n");
+        var commit = repo.Commit("one");
+        var blob = repo.Git("rev-parse", "HEAD:a.txt").Trim();
+        var before = RepoSnapshot.Take(repo.RepoDir);
+
+        var clone = repo.CloneBare("partial.git", filter: "blob:none");
+
+        Assert.True(repo.HasObject(clone, commit));
+        Assert.False(repo.HasObject(clone, blob));
+        Assert.True(repo.HasObject(repo.RepoDir, blob));
+        Assert.Equal(before, RepoSnapshot.Take(repo.RepoDir));
+    }
+
+    [Fact]
+    public void A_full_bare_clone_has_every_object()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.txt", "a\n");
+        var commit = repo.Commit("one");
+        var blob = repo.Git("rev-parse", "HEAD:a.txt").Trim();
+
+        var clone = repo.CloneBare("full.git");
+
+        Assert.True(repo.HasObject(clone, commit));
+        Assert.True(repo.HasObject(clone, blob));
+    }
+
+    [Fact]
+    public void A_depth_limited_clone_is_shallow_and_its_tip_shows_no_parent()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.txt", "a\n");
+        repo.Commit("one");
+        repo.Write("b.txt", "b\n");
+        repo.Commit("two");
+        repo.Write("c.txt", "c\n");
+        var tip = repo.Commit("three");
+
+        var clone = repo.CloneShallow("shallow", depth: 1, branch: "main");
+
+        Assert.Equal("true", repo.GitIn(clone, "rev-parse", "--is-shallow-repository").Trim());
+        Assert.Equal(tip, repo.GitIn(clone, "rev-list", "--parents", "-n", "1", "HEAD").Trim());
+    }
+
+    [Fact]
+    public void UpdateRef_makes_a_remote_tracking_ref_without_any_remote()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.txt", "a\n");
+        var id = repo.Commit("one");
+
+        repo.UpdateRef("refs/remotes/origin/main", id);
+
+        Assert.Equal(id, repo.Git("rev-parse", "--verify", "refs/remotes/origin/main").Trim());
+        Assert.DoesNotContain("origin", repo.Git("config", "--list"));
     }
 
     // ---- RepoSnapshot ----
