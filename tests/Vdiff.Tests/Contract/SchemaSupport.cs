@@ -1,13 +1,14 @@
 using System.Collections.Concurrent;
 using NJsonSchema;
 using NJsonSchema.Validation;
+using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Tests.Support;
 
 namespace Vdiff.Tests.Contract;
 
 /// <summary>
-/// Loads the three committed v1 schema files (D-01, D-15) and validates documents against them. A document
+/// Loads the four committed v1 schema files (D-01, D-15, D-16) and validates documents against them. A document
 /// is validated by NJsonSchema offline: the files hold no remote reference.
 /// </summary>
 public static class SchemaSupport
@@ -15,8 +16,9 @@ public static class SchemaSupport
     public const string ModelSchemaFile = "vdiff-model-v1.schema.json";
     public const string DiffSchemaFile = "vdiff-diff-v1.schema.json";
     public const string RunMetaSchemaFile = "vdiff-run-meta-v1.schema.json";
+    public const string SkipSchemaFile = "vdiff-skip-v1.schema.json";
 
-    public static readonly IReadOnlyList<string> AllSchemaFiles = [ModelSchemaFile, DiffSchemaFile, RunMetaSchemaFile];
+    public static readonly IReadOnlyList<string> AllSchemaFiles = [ModelSchemaFile, DiffSchemaFile, RunMetaSchemaFile, SkipSchemaFile];
 
     static readonly ConcurrentDictionary<string, JsonSchema> Cache = new(StringComparer.Ordinal);
 
@@ -62,6 +64,7 @@ public static class SchemaSupport
         OutputWriter.BaseModelFile or OutputWriter.HeadModelFile => ModelSchemaFile,
         OutputWriter.DiffJsonFile => DiffSchemaFile,
         OutputWriter.MetaFile => RunMetaSchemaFile,
+        SkipFile.FileName => SkipSchemaFile,
         _ => null,
     };
 

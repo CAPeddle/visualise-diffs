@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "vdiff-skip/v1",
+  "description": "Why a pull request was skipped (skip.json). Written under the output directory instead of every other output, only when a pull request is skipped. It carries no pull-request id or other identifier.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "vdiff_version", "reason"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": ["vdiff-skip/v1"]
+    },
+    "vdiff_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The vdiff tool version, without build metadata; the same value run.meta.json carries."
+    },
+    "reason": {
+      "type": "string",
+      "enum": ["fork", "draft"],
+      "description": "Why the pull request was skipped: it comes from a fork, or it is a draft."
+    }
+  },
+  "definitions": {}
+}

@@ -190,5 +190,8 @@ public static class ContractSamples
             [
                 new ExtractorRun("roslyn", [new ToolVersion("roslyn", "4.12.0"), new ToolVersion("dotnet", "10.0.0")]),
                 new ExtractorRun("cpp-ts", [new ToolVersion("tree-sitter-cpp", "0.23.4"), new ToolVersion("tree-sitter", "0.27.0")]),
-            ]);
+            ],
+            [new string('d', 40), new string('c', 40)]);
+
+    public static SkipFile FullSkip() => new(SkipFile.SchemaName, "0.1.0", SkipReasons.Draft);
 }

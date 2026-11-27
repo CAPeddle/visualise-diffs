@@ -5,7 +5,8 @@ using Xunit;
 namespace Vdiff.Tests.Contract;
 
 /// <summary>
-/// Pins the three v1 schema files after the freeze review of plan 02-06 (D-01, D-02). The hash is taken over
+/// Pins the four v1 schema files: three after the freeze review of plan 02-06 (D-01, D-02), and the skip schema
+/// frozen at creation by plan 03-02 (D-16). The hash is taken over
 /// the file text with CRLF turned into LF, so a CRLF checkout cannot break it (the .gitattributes rule already
 /// keeps the files LF; the normalisation is defence in depth).
 /// </summary>
@@ -14,13 +15,15 @@ public class SchemaFreezeTests
 {
     const string ModelSchemaSha256 = "C62EA54155F1155D8543626C5503F58D9272D59463E95C0985937F427EC66A72";
     const string DiffSchemaSha256 = "1BB22E1D6658067FA3F8952343BA6EB29E2084D6B8407CA31F3E1C65F30C479A";
-    const string RunMetaSchemaSha256 = "47964D1D2C017128E930FBA5202CD06F176491DA38314A2B8CC07E6882EA2F2A";
+    const string RunMetaSchemaSha256 = "A44ABCD13B68FAA64AF0B1A1D3464F1B65A954837016F475DA40907519B3FC3E";
+    const string SkipSchemaSha256 = "1C015936A1FC01C1D275950B6291F179B1B2F16F1A13E61C605DED314DB64A8F";
 
     public static TheoryData<string, string> Pins => new()
     {
         { SchemaSupport.ModelSchemaFile, ModelSchemaSha256 },
         { SchemaSupport.DiffSchemaFile, DiffSchemaSha256 },
         { SchemaSupport.RunMetaSchemaFile, RunMetaSchemaSha256 },
+        { SchemaSupport.SkipSchemaFile, SkipSchemaSha256 },
     };
 
     [Theory]
@@ -35,7 +38,7 @@ public class SchemaFreezeTests
     }
 
     [Fact]
-    public void Exactly_the_three_pinned_schema_files_exist()
+    public void Exactly_the_pinned_schema_files_exist()
     {
         var pinned = Pins.Select(row => (string)row[0]).Order(StringComparer.Ordinal).ToArray();
         var listed = SchemaSupport.AllSchemaFiles.Order(StringComparer.Ordinal).ToArray();

@@ -31,6 +31,15 @@
       "items": {
         "$ref": "#/definitions/ExtractorRun"
       }
+    },
+    "other_merge_bases": {
+      "type": "array",
+      "description": "Every merge base git merge-base --all returned besides base_commit, as full object ids ordered ordinally. Present only when git found more than one merge base; never an empty array.",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+      }
     }
   },
   "definitions": {

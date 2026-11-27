@@ -9,7 +9,7 @@ using Vdiff.Tests.Support;
 namespace Vdiff.Tests.Contract;
 
 /// <summary>
-/// The three v1 schema files (D-01, D-15): they load offline, a real tracer run validates against them
+/// The four v1 schema files (D-01, D-15, D-16): they load offline, a real tracer run validates against them
 /// (D-03, R-10), and their identity documentation is present (D-21, D-22).
 /// </summary>
 [Collection("sidecar")]
@@ -69,16 +69,25 @@ public class SchemaValidationTests
     }
 
     [Fact]
-    public void The_three_schema_files_load_offline()
+    public void The_schema_files_load_offline()
     {
-        Assert.Equal(3, SchemaSupport.AllSchemaFiles.Count);
+        Assert.Equal(4, SchemaSupport.AllSchemaFiles.Count);
         foreach (var file in SchemaSupport.AllSchemaFiles)
         {
             Assert.NotNull(SchemaSupport.Load(file));
             var text = SchemaSupport.ReadText(file);
             Assert.DoesNotContain("\"$id\"", text);
             var refs = Regex.Matches(text, "\"\\$ref\":\\s*\"([^\"]*)\"").Select(m => m.Groups[1].Value).ToList();
-            Assert.NotEmpty(refs);
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.GetProperty("definitions").EnumerateObject().Any())
+            {
+                Assert.NotEmpty(refs);
+            }
+            else
+            {
+                Assert.Empty(refs);
+            }
+
             Assert.All(refs, r => Assert.StartsWith("#/definitions/", r, StringComparison.Ordinal));
         }
     }
@@ -119,6 +128,7 @@ public class SchemaValidationTests
         Assert.Equal(SchemaSupport.ModelSchemaFile, SchemaSupport.SchemaFileFor("head.model.json"));
         Assert.Equal(SchemaSupport.DiffSchemaFile, SchemaSupport.SchemaFileFor("diff.json"));
         Assert.Equal(SchemaSupport.RunMetaSchemaFile, SchemaSupport.SchemaFileFor("run.meta.json"));
+        Assert.Equal(SchemaSupport.SkipSchemaFile, SchemaSupport.SchemaFileFor("skip.json"));
         Assert.Null(SchemaSupport.SchemaFileFor("summary.mmd"));
         Assert.Null(SchemaSupport.SchemaFileFor("report.html"));
     }
@@ -162,7 +172,7 @@ public class SchemaValidationTests
         Assert.Equal(perLanguage.Order(StringComparer.Ordinal), seen.Order(StringComparer.Ordinal));
     }
 
-    /// <summary>The only schema keywords the three files may use (D-15). NJsonSchema ignores the fixed-value and conditional keywords.</summary>
+    /// <summary>The only schema keywords the four files may use (D-15). NJsonSchema ignores the fixed-value and conditional keywords.</summary>
     public static readonly IReadOnlySet<string> AllowedKeywords = new HashSet<string>(StringComparer.Ordinal)
     {
         "$schema", "title", "description", "type", "properties", "required", "additionalProperties",
@@ -216,6 +226,8 @@ public class SchemaValidationTests
 
     static JsonNode MetaJson() => JsonNode.Parse(OutputWriter.Serialize(ContractSamples.FullMeta()))!;
 
+    static JsonNode SkipJson() => JsonNode.Parse(OutputWriter.Serialize(ContractSamples.FullSkip()))!;
+
     static JsonObject FindObject(JsonNode array, Func<JsonObject, bool> where) =>
         array.AsArray().Select(n => n!.AsObject()).First(where);
 
@@ -243,6 +255,7 @@ public class SchemaValidationTests
         }, "ItemsNotUnique"),
         ["$ref"] = ("$ref", SchemaSupport.ModelSchemaFile, ModelJson, m => FindObject(m["edges"]!, e => e.ContainsKey("from"))["from"] = new JsonObject(), "PropertyRequired"),
         ["run_meta_schema_name"] = ("enum", SchemaSupport.RunMetaSchemaFile, MetaJson, r => r["schema"] = "vdiff-run-meta/v2", "NotInEnumeration"),
+        ["skip_reason"] = ("enum", SchemaSupport.SkipSchemaFile, SkipJson, s => s["reason"] = "merged", "NotInEnumeration"),
     };
 
     public static TheoryData<string> NegativeRowNames() => [.. Negatives.Keys];
@@ -307,6 +320,7 @@ public class SchemaValidationTests
         Assert.Empty(SchemaSupport.Errors(SchemaSupport.ModelSchemaFile, OutputWriter.Serialize(ContractSamples.FullModel())));
         Assert.Empty(SchemaSupport.Errors(SchemaSupport.DiffSchemaFile, OutputWriter.Serialize(ContractSamples.FullDiff())));
         Assert.Empty(SchemaSupport.Errors(SchemaSupport.RunMetaSchemaFile, OutputWriter.Serialize(ContractSamples.FullMeta())));
+        Assert.Empty(SchemaSupport.Errors(SchemaSupport.SkipSchemaFile, OutputWriter.Serialize(ContractSamples.FullSkip())));
     }
 
     [Fact]
