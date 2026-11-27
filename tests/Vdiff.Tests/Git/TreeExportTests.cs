@@ -19,6 +19,7 @@ namespace Vdiff.Tests.Git;
 /// <see cref="ExportReasons"/>, never as literals.
 /// </summary>
 [Collection("sidecar")]
+[Trait("Category", "Git")]
 public class TreeExportTests
 {
     static readonly JsonSerializerOptions ReadOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };

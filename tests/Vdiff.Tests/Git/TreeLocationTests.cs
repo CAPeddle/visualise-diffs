@@ -11,6 +11,7 @@ namespace Vdiff.Tests.Git;
 /// nothing is created there. Every repository is synthetic (D-09).
 /// </summary>
 [Collection("sidecar")]
+[Trait("Category", "Git")]
 public class TreeLocationTests
 {
     const string KeptPrefix = "vdiff: kept the exported trees in ";

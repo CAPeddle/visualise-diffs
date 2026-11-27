@@ -25,7 +25,11 @@ public sealed record ExportSkip(string Path, string Reason);
 /// <summary>What an export wrote (path to size) and what it left out and why.</summary>
 public sealed record ExportResult(string Root, IReadOnlyDictionary<string, long> Written, IReadOnlyList<ExportSkip> Skipped)
 {
-    /// <summary>The skip reason for a path that was not written; a path the tree never listed reads as not exported.</summary>
+    /// <summary>
+    /// The skip reason for a path that was not written. A path that is neither written nor skipped was
+    /// never in the listing, which cannot happen for a path the diff of the same commits reported as a
+    /// regular file, so it is an invariant break and fails the run rather than inventing a reason.
+    /// </summary>
     public string ReasonFor(string path)
     {
         foreach (var skip in Skipped)
@@ -36,7 +40,7 @@ public sealed record ExportResult(string Root, IReadOnlyDictionary<string, long>
             }
         }
 
-        return ExportReasons.NotExported;
+        throw new VdiffException("a changed file is missing from the exported tree");
     }
 }
 
@@ -50,7 +54,6 @@ public static class ExportReasons
     public const string PathUnsafe = "path-unsafe";
     public const string PathInvalidOnOs = "path-invalid-on-os";
     public const string NonUtf8Path = "non-utf8-path";
-    public const string NotExported = "not-exported";
 }
 
 /// <summary>
