@@ -17,6 +17,7 @@ public class SchemaParityTests
         ["ModelFile"] = (SchemaSupport.ModelSchemaFile, typeof(ModelFile)),
         ["DiffFile"] = (SchemaSupport.DiffSchemaFile, typeof(DiffFile)),
         ["RunMeta"] = (SchemaSupport.RunMetaSchemaFile, typeof(RunMeta)),
+        ["SkipFile"] = (SchemaSupport.SkipSchemaFile, typeof(SkipFile)),
     };
 
     static PropertyInfo[] Properties(Type type) => type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
@@ -70,6 +71,7 @@ public class SchemaParityTests
     [InlineData("ModelFile")]
     [InlineData("DiffFile")]
     [InlineData("RunMeta")]
+    [InlineData("SkipFile")]
     public void Schema_and_records_agree_in_both_directions(string root)
     {
         var (schemaFile, rootType) = Roots[root];
@@ -110,6 +112,20 @@ public class SchemaParityTests
         Assert.True(
             expected.Order(StringComparer.Ordinal).SequenceEqual(actual.Order(StringComparer.Ordinal)),
             $"{what}: expected [{string.Join(", ", expected.Order(StringComparer.Ordinal))}], found [{string.Join(", ", actual.Order(StringComparer.Ordinal))}]");
+
+    [Fact]
+    public void The_skip_reason_enum_equals_the_SkipReasons_constants()
+    {
+        using var skip = JsonDocument.Parse(SchemaSupport.ReadText(SchemaSupport.SkipSchemaFile));
+        var actual = skip.RootElement.GetProperty("properties").GetProperty("reason")
+            .GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToList();
+
+        SameSet(Constants(typeof(SkipReasons)), actual, "skip reason");
+
+        var name = skip.RootElement.GetProperty("properties").GetProperty("schema")
+            .GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToList();
+        Assert.Equal([SkipFile.SchemaName], name);
+    }
 
     [Fact]
     public void Enum_values_match_the_constants_and_the_three_access_enums_are_identical()

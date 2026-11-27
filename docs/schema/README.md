@@ -2,7 +2,10 @@
 
 Status: frozen on 2026-11-21 after review (plan 02-06).
 
-Three JSON Schema files define what a `vdiff` run writes. Every extractor, the differ, the
+Plan 03-02 added `vdiff-skip-v1.schema.json`, frozen at creation on 2026-11-27, and one optional
+run-meta property, `other_merge_bases` (additive inside v1, the one re-pin of the run-meta file).
+
+Four JSON Schema files define what a `vdiff` run writes. Every extractor, the differ, the
 hand-written goldens and the private fixtures are written against them.
 
 | File | Covers | Written as |
@@ -10,6 +13,7 @@ hand-written goldens and the private fixtures are written against them.
 | `vdiff-model-v1.schema.json` | one side's class model: files read, types, members, edges | `base.model.json`, `head.model.json` |
 | `vdiff-diff-v1.schema.json` | the structural difference: summary counts, changed types, members, edges, package pins | `diff.json` |
 | `vdiff-run-meta-v1.schema.json` | commit ids, tool versions, vdiff version | `run.meta.json` |
+| `vdiff-skip-v1.schema.json` | why a pull request was skipped | `skip.json` |
 
 `summary.mmd` and `report.html` have no schema. Each schema file is self-contained: `TypeRef` is
 defined in both the model and the diff file.
