@@ -270,7 +270,7 @@ public static class CppSidecar
     {
         var request = BuildRequest(files, blank, limits.ParseBudget);
         var processLimits = new ProcessLimits(limits.Timeout, limits.MaxStdoutBytes, limits.MaxStderrBytes);
-        var result = BoundedProcess.Run(command.File, command.LeadingArgs, processLimits, request);
+        var result = BoundedProcess.Run(command.File, command.LeadingArgs, processLimits, request, ChildEnvironment.Inherited());
 
         if (result.ExitCode != 0)
         {

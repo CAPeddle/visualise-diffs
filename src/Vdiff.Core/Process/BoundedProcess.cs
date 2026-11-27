@@ -249,6 +249,47 @@ public static class BoundedProcess
 }
 
 /// <summary>
+/// The environment for any child the tool starts. The access token is never passed on: a git
+/// or sidecar child has no use for it, and a child that logs its environment would leak it
+/// (T-03-08, T-03-09).
+/// </summary>
+public static class ChildEnvironment
+{
+    /// <summary>Variables that carry a credential and are removed from every child environment.</summary>
+    public static IReadOnlyList<string> SecretVariables { get; } = Array.AsReadOnly(["SYSTEM_ACCESSTOKEN", "AZURE_DEVOPS_EXT_PAT"]);
+
+    /// <summary>
+    /// The inherited environment (this process's own when <paramref name="inherited"/> is null),
+    /// keyed case-insensitively, without the <see cref="SecretVariables"/>.
+    /// </summary>
+    public static Dictionary<string, string?> Inherited(IReadOnlyDictionary<string, string?>? inherited = null)
+    {
+        var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (inherited is not null)
+        {
+            foreach (var (key, value) in inherited)
+            {
+                env[key] = value;
+            }
+        }
+        else
+        {
+            foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                env[(string)entry.Key] = (string?)entry.Value;
+            }
+        }
+
+        foreach (var name in SecretVariables)
+        {
+            env.Remove(name);
+        }
+
+        return env;
+    }
+}
+
+/// <summary>
 /// The single definition of the read-only git argument prefix and child environment. Production
 /// code and the test snapshot helper both use it, so no git call can run a repository's
 /// configured fsmonitor (which can execute a command or start a daemon that writes into
@@ -279,31 +320,21 @@ public static class GitCommand
     /// The environment for a git child: the inherited one, minus the variables that can
     /// redirect git to another repository, plus GIT_OPTIONAL_LOCKS=0, GIT_TERMINAL_PROMPT=0
     /// and GIT_NO_LAZY_FETCH=1 (a missing object in a partial clone then fails offline
-    /// instead of being fetched into .git, T-01-08).
+    /// instead of being fetched into .git, T-01-08). The access token is removed
+    /// (<see cref="ChildEnvironment"/>), and LC_ALL=C with LANGUAGE removed makes git's messages
+    /// English, because the rename-limit warning is read from stderr (T-03-10).
     /// </summary>
     public static Dictionary<string, string?> BuildEnvironment(IReadOnlyDictionary<string, string?>? inherited = null)
     {
-        var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        if (inherited is not null)
-        {
-            foreach (var (key, value) in inherited)
-            {
-                env[key] = value;
-            }
-        }
-        else
-        {
-            foreach (DictionaryEntry entry in Environment.GetEnvironmentVariables())
-            {
-                env[(string)entry.Key] = (string?)entry.Value;
-            }
-        }
+        var env = ChildEnvironment.Inherited(inherited);
 
         foreach (var name in RemovedVariables)
         {
             env.Remove(name);
         }
 
+        env.Remove("LANGUAGE");
+        env["LC_ALL"] = "C";
         env["GIT_OPTIONAL_LOCKS"] = "0";
         env["GIT_TERMINAL_PROMPT"] = "0";
         env["GIT_NO_LAZY_FETCH"] = "1";
