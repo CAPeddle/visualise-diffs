@@ -9,35 +9,50 @@ namespace Vdiff.Core.Pipeline;
 public sealed record PipelineResult(ModelFile Base, ModelFile Head, DiffFile Diff, RunMeta Meta);
 
 /// <summary>
-/// The in-memory tracer pipeline (D-10): changed files, the blobs of each side, one sidecar
-/// call per commit, a model per side and the diff. It reaches the repository only through
-/// <see cref="GitObjectReader"/>, resolves no ids and writes nothing, so a test can drive it
+/// The tracer pipeline (D-10): both trees are listed and exported into the given tree roots, the
+/// changed in-scope files of each side are read from that side's exported tree, one sidecar call
+/// per commit builds a model per side, and the differ compares them. File content reaches the
+/// sidecar only through the exported trees (D-01, D-03). The pipeline resolves no ids and writes
+/// only into the tree roots it is given, never into the repository, so a test can drive it
 /// without the command line.
 /// </summary>
 public static class TracerPipeline
 {
+    /// <summary>The most bytes of source one side may send to the sidecar (Phase 1 C20); later files become unmodelled.</summary>
+    public const long MaxSidecarInputBytes = 256L * 1024 * 1024;
+
     public static PipelineResult Run(
         GitObjectReader reader,
+        TreeExporter exporter,
         string baseId,
         string headId,
+        TreeRoots roots,
         ScopeFilter scope,
         IReadOnlyList<string> blank,
         SidecarCommand command,
-        SidecarLimits limits)
+        SidecarLimits limits,
+        long maxSidecarInputBytes = MaxSidecarInputBytes)
     {
+        // Both trees first, so a missing object fails the run before any diff or extraction (D-10).
+        var baseListing = exporter.List(baseId);
+        var headListing = exporter.List(headId);
+
         var changes = reader.ListChanged(baseId, headId);
 
-        // Only changed, in-scope C++ files are extracted, each side from its own blob (D-10).
+        var baseExport = exporter.Export(baseListing, roots.BaseRoot, ExportLimits.Default);
+        var headExport = exporter.Export(headListing, roots.HeadRoot, ExportLimits.Default);
+
+        // Only changed, in-scope C++ files are extracted, each side from its own exported tree (D-10).
         var inScope = changes.Files.Where(f => scope.IsInScope(f.Path)).ToList();
         // A path git could not give as UTF-8 cannot be told apart by side, so it is unmodelled on both.
         var pathLevel = changes.Unmodelled.Where(u => scope.IsInScope(u.Path)).ToList();
 
         var (builtBase, _) = BuildSide(
-            reader, inScope.Where(f => f.BaseBlob is not null).Select(f => new BlobRequest(f.Path, f.BaseBlob!)),
-            pathLevel, blank, command, limits);
+            baseExport, inScope.Where(f => f.BaseBlob is not null).Select(f => f.Path),
+            pathLevel, blank, command, limits, maxSidecarInputBytes);
         var (builtHead, headResponse) = BuildSide(
-            reader, inScope.Where(f => f.HeadBlob is not null).Select(f => new BlobRequest(f.Path, f.HeadBlob!)),
-            pathLevel, blank, command, limits);
+            headExport, inScope.Where(f => f.HeadBlob is not null).Select(f => f.Path),
+            pathLevel, blank, command, limits, maxSidecarInputBytes);
 
         // Every writer and the differ read canonical order (R-23).
         var baseModel = Canonical.Canonicalise(builtBase);
@@ -62,20 +77,44 @@ public static class TracerPipeline
     }
 
     static (ModelFile Model, SidecarResponse Response) BuildSide(
-        GitObjectReader reader,
-        IEnumerable<BlobRequest> requests,
+        ExportResult export,
+        IEnumerable<string> changedPaths,
         IReadOnlyList<UnmodelledFile> pathLevel,
         IReadOnlyList<string> blank,
         SidecarCommand command,
-        SidecarLimits limits)
+        SidecarLimits limits,
+        long maxSidecarInputBytes)
     {
-        // The per-blob and total budgets turn a large change into unmodelled files, not a failed run.
-        var read = reader.ReadBlobs([.. requests]);
+        var inputs = new List<SidecarInput>();
+        var unmodelled = new List<UnmodelledFile>(pathLevel);
+
+        // A path the export left out is unmodelled with the export's reason. Ordinal path order and a
+        // sticky budget flag: once one file would pass the budget it and every later file are
+        // reported, so one large change cannot make the sidecar refuse the whole run (C20).
+        var total = 0L;
+        var budgetExhausted = false;
+        foreach (var path in changedPaths.OrderBy(p => p, StringComparer.Ordinal))
+        {
+            if (!export.Written.TryGetValue(path, out var size))
+            {
+                unmodelled.Add(new UnmodelledFile(path, export.ReasonFor(path)));
+            }
+            else if (budgetExhausted || total + size > maxSidecarInputBytes)
+            {
+                budgetExhausted = true;
+                unmodelled.Add(new UnmodelledFile(path, "total-too-large"));
+            }
+            else
+            {
+                total += size;
+                var full = Path.Combine(export.Root, path.Replace('/', Path.DirectorySeparatorChar));
+                inputs.Add(new SidecarInput(path, File.ReadAllBytes(full)));
+            }
+        }
 
         // Called even with no files, so the version metadata is always present (ADR-001).
-        var response = CppSidecar.Extract(
-            read.Blobs.Select(b => new SidecarInput(b.Path, b.Bytes)).ToList(), blank, command, limits);
+        var response = CppSidecar.Extract(inputs, blank, command, limits);
 
-        return (ModelBuilder.Build(response, [.. pathLevel, .. read.Unmodelled], blank), response);
+        return (ModelBuilder.Build(response, unmodelled, blank), response);
     }
 }

@@ -454,11 +454,11 @@ public sealed class GitObjectReader
             $"git {what} failed (exit {result.ExitCode})" + (tail.Length > 0 ? ": " + (tail.Length > 500 ? tail[^500..] : tail) : "."));
     }
 
-    static bool IsFullId(string id) => (id.Length == 40 || id.Length == 64) && id.All(char.IsAsciiHexDigit);
+    internal static bool IsFullId(string id) => (id.Length == 40 || id.Length == 64) && id.All(char.IsAsciiHexDigit);
 
     static bool IsZeroId(string id) => id.All(c => c == '0');
 
-    static void RequireFullId(string id)
+    internal static void RequireFullId(string id)
     {
         if (id is null || !IsFullId(id))
         {
