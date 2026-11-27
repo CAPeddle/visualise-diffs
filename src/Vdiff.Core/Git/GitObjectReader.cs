@@ -56,28 +56,20 @@ public sealed record UnmodelledFile(string Path, string Reason);
 
 public sealed record ChangeList(IReadOnlyList<ChangedFile> Files, IReadOnlyList<UnmodelledFile> Unmodelled);
 
-public sealed record BlobRequest(string Path, string Oid);
-
-public sealed record BlobContent(string Path, string Oid, byte[] Bytes);
-
-public sealed record BlobReadResult(IReadOnlyList<BlobContent> Blobs, IReadOnlyList<UnmodelledFile> Unmodelled);
-
 /// <summary>Absolute locations of a repository; <see cref="Root"/> is the work-tree root, or the git directory for a bare repository.</summary>
 public sealed record RepoLocation(string Root, string GitDir, string CommonDir, bool IsBare);
 
 /// <summary>
-/// Reads commits from git objects only (D-02): <c>rev-parse</c>, <c>diff-tree</c> and
-/// <c>cat-file</c>, every call an argument array through <see cref="BoundedProcess"/> with the
-/// shared read-only prefix and environment of <see cref="GitCommand"/>. Nothing is checked
-/// out and nothing is written to the repository.
+/// Resolves commits, lists the changes between two of them and locates the repository, from git
+/// objects only (D-02): <c>rev-parse</c> and <c>diff-tree</c>, every call an argument array through
+/// <see cref="BoundedProcess"/> with the shared read-only prefix and environment of
+/// <see cref="GitCommand"/>. File content is not read here: it comes from <see cref="TreeExporter"/>,
+/// whose exported trees are the only way source reaches the sidecar. Nothing is checked out and
+/// nothing is written to the repository.
 /// </summary>
 public sealed class GitObjectReader
 {
-    public const long DefaultMaxBlobBytes = 4L * 1024 * 1024;
-    public const long DefaultMaxTotalBytes = 256L * 1024 * 1024;
-
     const long MaxListingBytes = 256L * 1024 * 1024;
-    const int PerObjectOutputOverhead = 160;
     static readonly ProcessLimits SmallLimits = new(TimeSpan.FromSeconds(60), 1024 * 1024, 256 * 1024);
     static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
 
@@ -112,9 +104,6 @@ public sealed class GitObjectReader
         RequireFullId(headOid);
         return GitCommand.Build(repoPath, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", baseOid, headOid]);
     }
-
-    public static IReadOnlyList<string> CatFileBatchCheckArguments(string repoPath) =>
-        GitCommand.Build(repoPath, ["cat-file", "--batch-check"]);
 
     public static IReadOnlyList<string> CatFileBatchArguments(string repoPath) =>
         GitCommand.Build(repoPath, ["cat-file", "--batch"]);
@@ -244,158 +233,6 @@ public sealed class GitObjectReader
     static string? RegularBlob(string mode, string oid) =>
         (mode == "100644" || mode == "100755") && !IsZeroId(oid) ? oid : null;
 
-    // ---- blob contents ----
-
-    /// <summary>
-    /// Reads blob bytes exactly as stored (no filters, so core.autocrlf is irrelevant). Sizes
-    /// come first from <c>cat-file --batch-check</c>: a blob over <paramref name="maxBlobBytes"/>
-    /// is never read, a missing object is reported, and once the running total of accepted blobs
-    /// would pass <paramref name="maxTotalBytes"/> every later entry in ordinal path order is
-    /// reported too, so one large pull request cannot make the sidecar refuse the whole run (C20).
-    /// </summary>
-    public BlobReadResult ReadBlobs(
-        IReadOnlyList<BlobRequest> entries,
-        long maxBlobBytes = DefaultMaxBlobBytes,
-        long maxTotalBytes = DefaultMaxTotalBytes)
-    {
-        foreach (var entry in entries)
-        {
-            RequireFullId(entry.Oid);
-            if (IsZeroId(entry.Oid))
-            {
-                throw new VdiffException("an all-zero blob id is never read");
-            }
-        }
-
-        var ordered = entries.OrderBy(e => e.Path, StringComparer.Ordinal).ToList();
-        if (ordered.Count == 0)
-        {
-            return new BlobReadResult([], []);
-        }
-
-        // Pass 1: type and size of every object, nothing read.
-        var checkInput = Encoding.ASCII.GetBytes(string.Concat(ordered.Select(e => e.Oid + "\n")));
-        var checkLimits = new ProcessLimits(
-            TimeSpan.FromMinutes(5), ordered.Count * (long)PerObjectOutputOverhead + 4096, 256 * 1024);
-        var check = Run(CatFileBatchCheckArguments(_repoPath), checkLimits, checkInput);
-        if (check.ExitCode != 0)
-        {
-            throw Failure("cat-file --batch-check", check);
-        }
-
-        var lines = check.StdoutText.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length != ordered.Count)
-        {
-            throw new VdiffException("unexpected output from 'git cat-file --batch-check'");
-        }
-
-        var skipReason = new string?[ordered.Count];
-        var sizes = new long[ordered.Count];
-        var total = 0L;
-        var budgetExhausted = false;
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            var parts = lines[i].TrimEnd('\r').Split(' ');
-            if (parts.Length < 2 || !string.Equals(parts[0], ordered[i].Oid, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new VdiffException("unexpected output from 'git cat-file --batch-check'");
-            }
-
-            if (parts[1] == "missing")
-            {
-                skipReason[i] = "object-missing";
-                continue;
-            }
-
-            if (parts.Length != 3 || !long.TryParse(parts[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size))
-            {
-                throw new VdiffException("unexpected output from 'git cat-file --batch-check'");
-            }
-
-            if (parts[1] != "blob")
-            {
-                skipReason[i] = "not-a-blob";
-            }
-            else if (size > maxBlobBytes)
-            {
-                skipReason[i] = "too-large";
-            }
-            else if (budgetExhausted || total + size > maxTotalBytes)
-            {
-                budgetExhausted = true;
-                skipReason[i] = "total-too-large";
-            }
-            else
-            {
-                total += size;
-                sizes[i] = size;
-            }
-        }
-
-        // Pass 2: the accepted blobs only.
-        var accepted = Enumerable.Range(0, ordered.Count).Where(i => skipReason[i] is null).ToList();
-        var contents = new byte[ordered.Count][];
-        if (accepted.Count > 0)
-        {
-            var batchInput = Encoding.ASCII.GetBytes(string.Concat(accepted.Select(i => ordered[i].Oid + "\n")));
-            var batchLimits = new ProcessLimits(
-                TimeSpan.FromMinutes(5), total + accepted.Count * (long)PerObjectOutputOverhead + 4096, 256 * 1024);
-            var batch = Run(CatFileBatchArguments(_repoPath), batchLimits, batchInput);
-            if (batch.ExitCode != 0)
-            {
-                throw Failure("cat-file --batch", batch);
-            }
-
-            var position = 0;
-            foreach (var i in accepted)
-            {
-                var headerEnd = Array.IndexOf(batch.Stdout, (byte)'\n', position);
-                if (headerEnd < 0)
-                {
-                    throw new VdiffException("unexpected output from 'git cat-file --batch'");
-                }
-
-                var header = Encoding.ASCII.GetString(batch.Stdout, position, headerEnd - position).TrimEnd('\r').Split(' ');
-                position = headerEnd + 1;
-                if (header.Length < 2 || !string.Equals(header[0], ordered[i].Oid, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new VdiffException("unexpected output from 'git cat-file --batch'");
-                }
-
-                if (header[1] == "missing")
-                {
-                    skipReason[i] = "object-missing"; // vanished between the two passes
-                    continue;
-                }
-
-                if (header.Length != 3 || header[1] != "blob" || !long.TryParse(header[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var size)
-                    || size != sizes[i] || position + size + 1 > batch.Stdout.Length || batch.Stdout[position + size] != (byte)'\n')
-                {
-                    throw new VdiffException("unexpected output from 'git cat-file --batch'");
-                }
-
-                contents[i] = batch.Stdout.AsSpan(position, (int)size).ToArray();
-                position += (int)size + 1;
-            }
-        }
-
-        var blobs = new List<BlobContent>();
-        var skipped = new List<UnmodelledFile>();
-        for (var i = 0; i < ordered.Count; i++)
-        {
-            if (skipReason[i] is { } reason)
-            {
-                skipped.Add(new UnmodelledFile(ordered[i].Path, reason));
-            }
-            else
-            {
-                blobs.Add(new BlobContent(ordered[i].Path, ordered[i].Oid, contents[i]));
-            }
-        }
-
-        return new BlobReadResult(blobs, skipped);
-    }
-
     // ---- repository location ----
 
     /// <summary>
@@ -454,11 +291,11 @@ public sealed class GitObjectReader
             $"git {what} failed (exit {result.ExitCode})" + (tail.Length > 0 ? ": " + (tail.Length > 500 ? tail[^500..] : tail) : "."));
     }
 
-    static bool IsFullId(string id) => (id.Length == 40 || id.Length == 64) && id.All(char.IsAsciiHexDigit);
+    internal static bool IsFullId(string id) => (id.Length == 40 || id.Length == 64) && id.All(char.IsAsciiHexDigit);
 
     static bool IsZeroId(string id) => id.All(c => c == '0');
 
-    static void RequireFullId(string id)
+    internal static void RequireFullId(string id)
     {
         if (id is null || !IsFullId(id))
         {

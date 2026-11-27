@@ -5,9 +5,11 @@ namespace Vdiff.Core.Cli;
 
 /// <summary>
 /// The command line of <c>vdiff</c> (D-03): <c>--repo --base --head --out</c> once each,
-/// <c>--blank</c> and <c>--include</c> repeatable, and <c>--help</c>. Every other argument is an
-/// error, and every value is checked here before anything touches git or the file system (T-01-01).
+/// <c>--blank</c> and <c>--include</c> repeatable, the value-less <c>--keep-trees</c> (once), and
+/// <c>--help</c>. Every other argument is an error, and every value is checked here before anything
+/// touches git or the file system (T-01-01).
 /// </summary>
+/// <param name="KeepTrees">Keep the exported trees after the run and print their path (<c>--keep-trees</c>, D-06).</param>
 public sealed partial record CliOptions(
     string Repo,
     string Base,
@@ -15,15 +17,19 @@ public sealed partial record CliOptions(
     string Out,
     IReadOnlyList<string> Blank,
     IReadOnlyList<string> Include,
-    bool Help)
+    bool Help,
+    bool KeepTrees = false)
 {
+    /// <summary>The flags that take no value.</summary>
+    static readonly HashSet<string> ValuelessFlags = new(StringComparer.Ordinal) { "--keep-trees" };
+
     public const int MaxBlankNames = 256;
     public const int MaxBlankNameLength = 128;
     public const int MaxIncludeGlobs = 64;
     public const int MaxGlobLength = 512;
 
     public const string Usage =
-        "usage: vdiff --repo <path> --base <commit> --head <commit> --out <dir> [--blank <MACRO>]... [--include <glob>]...\n" +
+        "usage: vdiff --repo <path> --base <commit> --head <commit> --out <dir> [--blank <MACRO>]... [--include <glob>]... [--keep-trees]\n" +
         "\n" +
         "  --repo <path>      the git repository to analyse (read only; nothing is checked out)\n" +
         "  --base <commit>    the base commit, 7 to 64 hexadecimal characters\n" +
@@ -31,6 +37,7 @@ public sealed partial record CliOptions(
         "  --out <dir>        where the six output files are written; must lie outside the repository\n" +
         "  --blank <MACRO>    blank this export macro name before parsing (repeatable, at most 256)\n" +
         "  --include <glob>   only analyse changed C++ files matching this glob (repeatable, at most 64)\n" +
+        "  --keep-trees       keep the exported trees in the temporary directory and print their path\n" +
         "  --help             print this text\n" +
         "\n" +
         "Writes base.model.json, head.model.json, diff.json, summary.mmd, report.html and run.meta.json under --out.\n" +
@@ -46,9 +53,22 @@ public sealed partial record CliOptions(
         var single = new Dictionary<string, string>(StringComparer.Ordinal);
         var blank = new List<string>();
         var include = new List<string>();
+        var keepTrees = false;
         for (var i = 0; i < args.Count; i++)
         {
             var name = args[i];
+            if (ValuelessFlags.Contains(name))
+            {
+                // Consumes no value, so the next token is read as an argument of its own.
+                if (keepTrees)
+                {
+                    throw new VdiffException($"{name} may be given only once");
+                }
+
+                keepTrees = true;
+                continue;
+            }
+
             if (name is not ("--repo" or "--base" or "--head" or "--out" or "--blank" or "--include"))
             {
                 throw new VdiffException($"unknown argument '{Printable(name)}'; try --help");
@@ -123,7 +143,7 @@ public sealed partial record CliOptions(
             }
         }
 
-        return new CliOptions(single["--repo"], single["--base"], single["--head"], single["--out"], blank, include, Help: false);
+        return new CliOptions(single["--repo"], single["--base"], single["--head"], single["--out"], blank, include, Help: false, KeepTrees: keepTrees);
     }
 
     // Echoes an unknown argument without letting control characters through, and not at full length.

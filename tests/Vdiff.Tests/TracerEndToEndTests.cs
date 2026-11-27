@@ -141,11 +141,14 @@ public class TracerEndToEndTests
         using var repo = new SyntheticRepo();
         var (baseId, headId) = BuildFixtureA(repo);
         var reader = new GitObjectReader(repo.RepoDir);
+        using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
 
         var result = TracerPipeline.Run(
             reader,
+            new TreeExporter(repo.RepoDir),
             reader.ResolveCommit(baseId),
             reader.ResolveCommit(headId),
+            workspace.Roots,
             new ScopeFilter(),
             [],
             _sidecar.Command,

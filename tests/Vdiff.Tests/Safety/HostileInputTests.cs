@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Vdiff.Core.Cli;
+using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Tests.Support;
@@ -429,7 +430,7 @@ public class HostileInputTests
     }
 
     [Fact]
-    public void A_blob_whose_loose_object_was_deleted_is_listed_as_unmodelled_object_missing()
+    public void A_blob_whose_loose_object_was_deleted_fails_with_the_full_clone_message()
     {
         using var repo = new SyntheticRepo();
         var (baseId, _) = BuildSmallHistory(repo);
@@ -442,9 +443,12 @@ public class HostileInputTests
         File.Delete(loose);
         var before = RepoSnapshot.Take(repo.Root, repo.OutDir);
 
-        AssertRunSucceedsAndStaysInsideOut(repo, baseId, headId, before);
+        var exit = RunCli(Args(repo, baseId, headId), out _, out var stderr);
 
-        Assert.Contains(new UnmodelledEntry("include/gone.h", "object-missing"), ReadModel(repo, "head.model.json").Unmodelled);
+        Assert.Equal(1, exit);
+        Assert.Equal("vdiff: " + TreeExporter.IncompleteCloneMessage + "\n", stderr);
+        Assert.Empty(Directory.GetFileSystemEntries(repo.OutDir));
+        Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
         // Nothing was fetched back into the repository: the object is still absent.
         Assert.False(File.Exists(loose));
     }

@@ -18,17 +18,21 @@ namespace Vdiff.Core.Cli;
 /// Reads a variable instead of the process environment, so a test supplies <see cref="CliApp.ProtectedDirectoriesVariable"/>
 /// without changing the process-wide environment.
 /// </param>
+/// <param name="TreesParent">The directory the exported trees are created under instead of the system temporary directory.</param>
 internal sealed record CliHooks(
     Action? AfterPipeline = null,
     Action? AfterSecondCheck = null,
     Action<string>? AfterHeld = null,
-    Func<string, string?>? GetEnvironmentVariable = null);
+    Func<string, string?>? GetEnvironmentVariable = null,
+    string? TreesParent = null);
 
 /// <summary>
 /// The whole tool behind <c>Main</c>: returns 0 on success and 1 on any failure (R27 contract)
 /// and prints <c>vdiff: message</c> to stderr on failure, never file content. Order of work:
 /// check the arguments, the repository and the git version, resolve both commits, refuse an
-/// <c>--out</c> inside the repository, run the pipeline in memory, refuse an <c>--out</c> inside
+/// <c>--out</c> inside the repository, create and hold the temporary directory for the exported
+/// trees (judged like <c>--out</c>, and deleted when the run ends unless <c>--keep-trees</c> says
+/// otherwise), run the pipeline over the exported trees, refuse an <c>--out</c> inside
 /// the repository a second time (a link may have been swapped in while the pipeline ran), and only
 /// then create and hold <c>--out</c> and write the five files, so a failure before the write leaves
 /// it absent or untouched (T-01-28).
@@ -51,6 +55,10 @@ public static class CliApp
 
     const string RepositoryRefusal = "--out must not lie inside the analysed repository";
 
+    /// <summary>The refusal for a tree directory inside the repository or a protected directory: fixed text, no path.</summary>
+    public const string TreeRootRefusal =
+        "the temporary directory for the exported trees must not lie inside the analysed repository or a protected directory";
+
     /// <summary>The most directories <see cref="ProtectedDirectoriesVariable"/> may list.</summary>
     public const int MaxProtectedDirectories = 8;
 
@@ -62,9 +70,13 @@ public static class CliApp
 
     internal static int Run(IReadOnlyList<string> args, TextWriter stdout, TextWriter stderr, CliHooks? hooks)
     {
+        // Declared before the try so the finally block can finish the exported trees on every exit path (T-03-01).
+        TreeWorkspace? workspace = null;
+        var keepTrees = false;
         try
         {
             var options = CliOptions.Parse(args);
+            keepTrees = options.KeepTrees;
             if (options.Help)
             {
                 stdout.Write(CliOptions.Usage);
@@ -89,9 +101,19 @@ public static class CliApp
             var outPath = Path.GetFullPath(options.Out);
             _ = RefuseUnsafeOut(outPath, location, protectedDirectories);
 
+            // The exported trees live in a fresh directory judged like --out: nothing is created in the
+            // repository or a protected directory (D-05).
+            var treeRoot = Path.GetFullPath(
+                Path.Combine(hooks?.TreesParent ?? Path.GetTempPath(), TreeWorkspace.DirectoryPrefix + Guid.NewGuid().ToString("N")));
+            var resolvedTreeRoot = RefuseUnsafeTreeRoot(treeRoot, location, protectedDirectories);
+            workspace = TreeWorkspace.Create(
+                resolvedTreeRoot,
+                p => FindRefusal(p, location, protectedDirectories) is null ? null : TreeRootRefusal);
+
             var command = CppSidecar.Locate();
             var result = TracerPipeline.Run(
-                reader, baseId, headId, new ScopeFilter(options.Include), options.Blank, command, SidecarLimits.Default);
+                reader, new TreeExporter(repoPath), baseId, headId, workspace.Roots,
+                new ScopeFilter(options.Include), options.Blank, command, SidecarLimits.Default);
 
             var mermaid = MermaidWriter.Render(result.Diff);
             var html = HtmlWriter.Render(result.Diff, mermaid, result.Meta);
@@ -121,6 +143,17 @@ public static class CliApp
         catch (Exception e)
         {
             return Fail(stderr, $"unexpected failure ({e.GetType().Name})");
+        }
+        finally
+        {
+            // The trees are deleted on success and on failure; only the operator's flag keeps them (and then
+            // prints their path, on a failed run too: useful for diagnosis). The line goes to stdout:
+            // a success run must keep stderr empty.
+            var line = workspace?.Finish(keepTrees);
+            if (line is not null)
+            {
+                stdout.Write(line);
+            }
         }
     }
 
@@ -187,6 +220,29 @@ public static class CliApp
         }
 
         return resolvedOut;
+    }
+
+    /// <summary>
+    /// Refuses a directory for the exported trees that lies in the work tree, a git directory or a
+    /// protected directory, or is reached through a link into one, with <see cref="TreeRootRefusal"/>
+    /// (D-05). It runs the same judges as <see cref="RefuseUnsafeOut"/> (<see cref="IsSameOrUnder"/> on the
+    /// lexical path, <see cref="FinalPath.Resolve"/>, then <see cref="FindRefusal"/>) and returns the resolved path.
+    /// </summary>
+    internal static string RefuseUnsafeTreeRoot(string treeRoot, RepoLocation location, IReadOnlyList<string>? protectedDirectories = null)
+    {
+        if (IsSameOrUnder(treeRoot, location.Root) || IsSameOrUnder(treeRoot, location.GitDir) || IsSameOrUnder(treeRoot, location.CommonDir)
+            || protectedDirectories?.Any(dir => IsSameOrUnder(treeRoot, dir)) == true)
+        {
+            throw new VdiffException(TreeRootRefusal);
+        }
+
+        var resolved = FinalPath.Resolve(treeRoot);
+        if (FindRefusal(resolved, location, protectedDirectories) is not null)
+        {
+            throw new VdiffException(TreeRootRefusal);
+        }
+
+        return resolved;
     }
 
     /// <summary>
