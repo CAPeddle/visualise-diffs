@@ -309,6 +309,10 @@ public sealed class GitObjectReader
         };
     }
 
+    public static IReadOnlyList<string> HunkArguments(string repoPath, string baseOid, string headOid, int renameLimit) => throw new NotImplementedException();
+
+    public static IReadOnlyList<FileHunks> ParseHunks(byte[] raw) => throw new NotImplementedException();
+
     // ---- repository location ----
 
     /// <summary>
