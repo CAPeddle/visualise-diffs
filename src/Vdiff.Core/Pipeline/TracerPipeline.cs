@@ -135,7 +135,7 @@ public static class TracerPipeline
     /// <summary>
     /// Ordinal path order and a sticky budget flag: once one file would pass the budget it and every later
     /// file are skipped, so one large change cannot make the sidecar refuse the whole run (C20). Every path
-    /// given is a candidate that <see cref="Exclusions.Build"/> found readable, so it is in the export's
+    /// given is a candidate that <see cref="Exclusions"/> found readable, so it is in the export's
     /// written set; one that is not is an invariant break and fails the run.
     /// </summary>
     static (List<string> Accepted, List<string> Skipped) SelectWithinBudget(
