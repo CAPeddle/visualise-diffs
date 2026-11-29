@@ -68,17 +68,41 @@ public static class TracerPipeline
         // old path, its head side at the new one, so the result equals the delete-plus-add view. A regular-to-
         // regular change with one path and one blob is a mode change with nothing to re-extract.
         var extractable = changes.Entries.Where(e => !IsModeOnlyChange(e)).ToList();
+
+        // A file that cannot be read on one side is excluded from both models (D-11), so none of its types
+        // can read as added or removed. Excluded paths leave both sides' candidates.
+        var exclusions = Exclusions.Build(changes, baseExport, headExport, scope);
+        var excluded = new HashSet<string>(exclusions.Select(e => e.Path), StringComparer.Ordinal);
+
+        var baseSelection = SelectWithinBudget(
+            baseExport,
+            extractable.Where(e => e.BaseKind == SideKind.Regular && scope.IsInScope(e.BasePath)).Select(e => e.BasePath)
+                .Where(p => !excluded.Contains(p)),
+            maxSidecarInputBytes);
+        var headSelection = SelectWithinBudget(
+            headExport,
+            extractable.Where(e => e.HeadKind == SideKind.Regular && scope.IsInScope(e.Path)).Select(e => e.Path)
+                .Where(p => !excluded.Contains(p)),
+            maxSidecarInputBytes);
+
+        // A file the sidecar budget left out on either side joins the exclusions too (D-11), and so does the
+        // other path of its rename pair: left in, the other side would still model it and read as a removal
+        // or an addition. Both sides' skips are decided before either side is read, then removed once; the
+        // other side's budget is not recomputed, so a file kept in one budget only looks costlier than it ends up.
+        var budgetExcluded = BudgetExclusions(changes, scope, baseSelection.Skipped, headSelection.Skipped);
+        excluded.UnionWith(budgetExcluded.Select(e => e.Path));
+
         // A path git could not give as UTF-8 cannot be told apart by side, so it is unmodelled on both.
-        var pathLevel = changes.Unmodelled.Where(u => scope.IsInScope(u.Path)).ToList();
+        var pathLevel = changes.Unmodelled.Where(u => scope.IsInScope(u.Path));
+
+        // The same list for both models, so the two list the same entries (the sidecar's own parse
+        // timeouts and errors, which are one-sided, are added by the model builder).
+        var unmodelled = MergeByPath([.. pathLevel, .. exclusions, .. budgetExcluded]);
 
         var (builtBase, _) = BuildSide(
-            baseExport,
-            extractable.Where(e => e.BaseKind == SideKind.Regular && scope.IsInScope(e.BasePath)).Select(e => e.BasePath),
-            pathLevel, blank, command, limits, maxSidecarInputBytes);
+            baseExport, baseSelection.Accepted.Where(p => !excluded.Contains(p)), unmodelled, blank, command, limits);
         var (builtHead, headResponse) = BuildSide(
-            headExport,
-            extractable.Where(e => e.HeadKind == SideKind.Regular && scope.IsInScope(e.Path)).Select(e => e.Path),
-            pathLevel, blank, command, limits, maxSidecarInputBytes);
+            headExport, headSelection.Accepted.Where(p => !excluded.Contains(p)), unmodelled, blank, command, limits);
 
         // Every writer and the differ read canonical order (R-23).
         var baseModel = Canonical.Canonicalise(builtBase);
@@ -108,40 +132,121 @@ public static class TracerPipeline
         && entry.HeadKind == SideKind.Regular
         && string.Equals(entry.BaseOid, entry.HeadOid, StringComparison.Ordinal);
 
-    static (ModelFile Model, SidecarResponse Response) BuildSide(
-        ExportResult export,
-        IEnumerable<string> changedPaths,
-        IReadOnlyList<UnmodelledFile> pathLevel,
-        IReadOnlyList<string> blank,
-        SidecarCommand command,
-        SidecarLimits limits,
-        long maxSidecarInputBytes)
+    /// <summary>
+    /// Ordinal path order and a sticky budget flag: once one file would pass the budget it and every later
+    /// file are skipped, so one large change cannot make the sidecar refuse the whole run (C20). Every path
+    /// given is a candidate that <see cref="Exclusions.Build"/> found readable, so it is in the export's
+    /// written set; one that is not is an invariant break and fails the run.
+    /// </summary>
+    static (List<string> Accepted, List<string> Skipped) SelectWithinBudget(
+        ExportResult export, IEnumerable<string> candidates, long maxSidecarInputBytes)
     {
-        var inputs = new List<SidecarInput>();
-        var unmodelled = new List<UnmodelledFile>(pathLevel);
-
-        // A path the export left out is unmodelled with the export's reason. Ordinal path order and a
-        // sticky budget flag: once one file would pass the budget it and every later file are
-        // reported, so one large change cannot make the sidecar refuse the whole run (C20).
+        var accepted = new List<string>();
+        var skipped = new List<string>();
         var total = 0L;
         var budgetExhausted = false;
-        foreach (var path in changedPaths.OrderBy(p => p, StringComparer.Ordinal))
+        foreach (var path in candidates.OrderBy(p => p, StringComparer.Ordinal))
         {
             if (!export.Written.TryGetValue(path, out var size))
             {
-                unmodelled.Add(new UnmodelledFile(path, export.ReasonFor(path)));
+                throw new VdiffException("a changed file is missing from the exported tree");
             }
-            else if (budgetExhausted || total + size > maxSidecarInputBytes)
+
+            if (budgetExhausted || total + size > maxSidecarInputBytes)
             {
                 budgetExhausted = true;
-                unmodelled.Add(new UnmodelledFile(path, "total-too-large"));
+                skipped.Add(path);
             }
             else
             {
                 total += size;
-                var full = Path.Combine(export.Root, path.Replace('/', Path.DirectorySeparatorChar));
-                inputs.Add(new SidecarInput(path, File.ReadAllBytes(full)));
+                accepted.Add(path);
             }
+        }
+
+        return (accepted, skipped);
+    }
+
+    /// <summary>
+    /// The exclusions for the files each side's sidecar budget left out: the side's own path with the
+    /// side-coded <see cref="ExportReasons.TotalTooLarge"/>, and the other path of its rename pair with the
+    /// same code, which is Both for a path both sides left out.
+    /// </summary>
+    static List<UnmodelledFile> BudgetExclusions(
+        ChangeSet changes, ScopeFilter scope, IReadOnlyList<string> baseSkipped, IReadOnlyList<string> headSkipped)
+    {
+        var partners = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in changes.Entries.Where(e => e.OldPath is not null))
+        {
+            partners[entry.Path] = entry.OldPath!;
+            partners[entry.OldPath!] = entry.Path;
+        }
+
+        var sides = new Dictionary<string, (bool Base, bool Head)>(StringComparer.Ordinal);
+        void Mark(string path, bool onBase, bool onHead)
+        {
+            var paths = new List<string> { path };
+            if (partners.TryGetValue(path, out var partner) && scope.IsInScope(partner))
+            {
+                paths.Add(partner);
+            }
+
+            foreach (var p in paths)
+            {
+                sides.TryGetValue(p, out var seen);
+                sides[p] = (seen.Base || onBase, seen.Head || onHead);
+            }
+        }
+
+        foreach (var path in baseSkipped)
+        {
+            Mark(path, true, false);
+        }
+
+        foreach (var path in headSkipped)
+        {
+            Mark(path, false, true);
+        }
+
+        return [.. sides.Select(s => new UnmodelledFile(
+            s.Key,
+            ExclusionReasons.Code(
+                s.Value.Base && s.Value.Head ? ExclusionReasons.Both : s.Value.Head ? ExclusionReasons.Head : ExclusionReasons.Base,
+                ExportReasons.TotalTooLarge)))];
+    }
+
+    /// <summary>One entry per path, the ordinally first code when a path repeats, in ordinal path order.</summary>
+    static List<UnmodelledFile> MergeByPath(IEnumerable<UnmodelledFile> files)
+    {
+        var byPath = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            if (!byPath.TryGetValue(file.Path, out var existing) || string.CompareOrdinal(file.Reason, existing) < 0)
+            {
+                byPath[file.Path] = file.Reason;
+            }
+        }
+
+        return [.. byPath.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new UnmodelledFile(p.Key, p.Value))];
+    }
+
+    /// <summary>
+    /// Reads the accepted files from the side's exported tree and builds its model. The unmodelled list is
+    /// complete when it arrives (<see cref="Exclusions"/>, the budget and path-level entries).
+    /// </summary>
+    static (ModelFile Model, SidecarResponse Response) BuildSide(
+        ExportResult export,
+        IEnumerable<string> acceptedPaths,
+        IReadOnlyList<UnmodelledFile> unmodelled,
+        IReadOnlyList<string> blank,
+        SidecarCommand command,
+        SidecarLimits limits)
+    {
+        var inputs = new List<SidecarInput>();
+        foreach (var path in acceptedPaths)
+        {
+            var full = Path.Combine(export.Root, path.Replace('/', Path.DirectorySeparatorChar));
+            inputs.Add(new SidecarInput(path, File.ReadAllBytes(full)));
         }
 
         // Called even with no files, so the version metadata is always present (ADR-001).
