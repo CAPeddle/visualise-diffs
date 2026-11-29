@@ -48,13 +48,8 @@ public readonly partial record struct GitVersion(int Major, int Minor, int Patch
     private static partial Regex VersionPattern();
 }
 
-/// <summary>A regular file that differs between two commits; a null blob id means absent on that side.</summary>
-public sealed record ChangedFile(string Path, string? BaseBlob, string? HeadBlob);
-
 /// <summary>A file that could not be modelled, with the reason (never file content).</summary>
 public sealed record UnmodelledFile(string Path, string Reason);
-
-public sealed record ChangeList(IReadOnlyList<ChangedFile> Files, IReadOnlyList<UnmodelledFile> Unmodelled);
 
 /// <summary>Absolute locations of a repository; <see cref="Root"/> is the work-tree root, or the git directory for a bare repository.</summary>
 public sealed record RepoLocation(string Root, string GitDir, string CommonDir, bool IsBare);
@@ -69,6 +64,10 @@ public sealed record RepoLocation(string Root, string GitDir, string CommonDir, 
 /// </summary>
 public sealed class GitObjectReader
 {
+    /// <summary>The rename limit passed to git (<c>-l</c>): above this many sources or destinations git skips its exhaustive rename pass (A6).</summary>
+    public const int DefaultRenameLimit = 1000;
+
+    const int MaxRenameLimit = 100_000;
     const long MaxListingBytes = 256L * 1024 * 1024;
     static readonly ProcessLimits SmallLimits = new(TimeSpan.FromSeconds(60), 1024 * 1024, 256 * 1024);
     static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
@@ -98,11 +97,31 @@ public sealed class GitObjectReader
         return GitCommand.Build(repoPath, ["rev-parse", "--verify", "--quiet", "--end-of-options", hex + "^{commit}"]);
     }
 
-    public static IReadOnlyList<string> DiffTreeArguments(string repoPath, string baseOid, string headOid)
+    /// <summary>
+    /// Call A (research Pattern 1): every changed path with its modes and blob ids, no whitespace option
+    /// (<c>-w</c> would drop whitespace-only changes from the raw list, Pitfall 1). The similarity
+    /// threshold and the rename limit are ours, so a user's <c>diff.renames</c> or <c>diff.renameLimit</c>
+    /// cannot change the pairs (T-03-11).
+    /// </summary>
+    public static IReadOnlyList<string> DiffTreeArguments(string repoPath, string baseOid, string headOid, int renameLimit)
     {
         RequireFullId(baseOid);
         RequireFullId(headOid);
-        return GitCommand.Build(repoPath, ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", baseOid, headOid]);
+        return GitCommand.Build(
+            repoPath,
+            ["diff-tree", "-r", "-z", "--raw", RenameThreshold, RenameLimitArgument(renameLimit), "--no-abbrev", baseOid, headOid]);
+    }
+
+    const string RenameThreshold = "-M50%";
+
+    static string RenameLimitArgument(int renameLimit)
+    {
+        if (renameLimit < 1 || renameLimit > MaxRenameLimit)
+        {
+            throw new VdiffException($"the rename limit must be between 1 and {MaxRenameLimit}");
+        }
+
+        return "-l" + renameLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public static IReadOnlyList<string> CatFileBatchArguments(string repoPath) =>
@@ -150,88 +169,145 @@ public sealed class GitObjectReader
 
     // ---- changes between two commits ----
 
-    /// <summary>Added, modified and deleted regular files between two full commit ids, in ordinal path order.</summary>
-    public ChangeList ListChanged(string baseOid, string headOid)
+    /// <summary>
+    /// Every changed path between two full commit ids (D-20): additions, deletions, modifications, type
+    /// changes, mode-only changes, whitespace-only changes and git's rename pairs, in ordinal path order.
+    /// Entries are not filtered by scope; consumers do that. Git's rename limit is passed explicitly, and
+    /// <see cref="ChangeSet.RenameLimitHit"/> records that git stopped rename detection at it (T-03-10).
+    /// </summary>
+    public ChangeSet ListChanges(string baseOid, string headOid, int renameLimit = DefaultRenameLimit)
     {
         var limits = new ProcessLimits(TimeSpan.FromMinutes(5), MaxListingBytes, 256 * 1024);
-        var result = Run(DiffTreeArguments(_repoPath, baseOid, headOid), limits);
+        var result = Run(DiffTreeArguments(_repoPath, baseOid, headOid, renameLimit), limits);
         if (result.ExitCode != 0)
         {
             throw Failure("diff-tree", result);
         }
 
-        return ParseDiffTree(result.Stdout);
+        // The warning is English because the child runs with LC_ALL=C; one ordinal substring covers both the
+        // "exhaustive" and the "inexact" wording.
+        var limitHit = result.StderrTail.Contains(RenameLimitWarning, StringComparison.Ordinal);
+        return ParseDiffTree(result.Stdout) with { RenameLimitHit = limitHit };
     }
 
+    const string RenameLimitWarning = "rename detection was skipped";
+
     /// <summary>
-    /// Parses <c>diff-tree -r -z --raw</c> output: records <c>:mode mode oid oid status NUL path NUL</c>.
-    /// Each side is judged by its own mode (only 100644 and 100755 are regular files), a change
-    /// with the same blob on both sides (a mode-only change) is dropped, and the result is sorted
-    /// by ordinal path here rather than trusting git's order (diff.orderFile can change it).
+    /// Parses <c>diff-tree -r -z --raw -M50%</c> output: records <c>:mode mode oid oid status NUL path NUL</c>,
+    /// and for a rename <c>R&lt;score&gt;</c> followed by the old and then the new path. Each side keeps its own
+    /// <see cref="SideKind"/> from its mode and the blob id of every present side, so a regular file that
+    /// becomes a symlink is a change, never a deletion (Pitfall 2). Mode-only changes are kept. Entries,
+    /// renames and unmodelled paths are sorted by ordinal path here rather than trusting git's order
+    /// (<c>diff.orderFile</c> can change it). Hunks are not read here.
     /// </summary>
-    public static ChangeList ParseDiffTree(byte[] raw)
+    public static ChangeSet ParseDiffTree(byte[] raw)
     {
-        var files = new List<ChangedFile>();
+        var entries = new List<ChangeEntry>();
+        var renames = new List<RenamePair>();
         var unmodelled = new List<UnmodelledFile>();
         var position = 0;
         while (position < raw.Length)
         {
-            var metaEnd = Array.IndexOf(raw, (byte)0, position);
-            if (metaEnd < 0)
-            {
-                throw new VdiffException("truncated diff-tree record");
-            }
-
-            var meta = Encoding.ASCII.GetString(raw, position, metaEnd - position);
-            position = metaEnd + 1;
-            var pathEnd = Array.IndexOf(raw, (byte)0, position);
-            if (pathEnd < 0)
-            {
-                throw new VdiffException("truncated diff-tree record");
-            }
-
-            var pathBytes = raw.AsSpan(position, pathEnd - position);
-            position = pathEnd + 1;
-
+            var meta = ReadField(raw, ref position);
             var fields = meta.StartsWith(':') ? meta[1..].Split(' ') : Array.Empty<string>();
             if (fields.Length != 5 || !IsFullId(fields[2]) || !IsFullId(fields[3]))
             {
                 throw new VdiffException("unexpected diff-tree record");
             }
 
-            var baseBlob = RegularBlob(fields[0], fields[2]);
-            var headBlob = RegularBlob(fields[1], fields[3]);
-            if (baseBlob is null && headBlob is null)
+            var status = fields[4];
+            var isRename = status.Length == 4 && status[0] == 'R' && status[1..].All(char.IsAsciiDigit);
+            if (!isRename && (status.Length != 1 || "ADMT".IndexOf(status[0]) < 0))
             {
-                continue; // gitlink, symlink or nothing on both sides
+                throw new VdiffException("unexpected diff-tree record");
             }
 
-            if (baseBlob is not null && headBlob is not null && string.Equals(baseBlob, headBlob, StringComparison.Ordinal))
+            var firstPath = ReadFieldBytes(raw, ref position);
+            var secondPath = isRename ? ReadFieldBytes(raw, ref position) : null;
+
+            var baseKind = KindOf(fields[0], fields[2]);
+            var headKind = KindOf(fields[1], fields[3]);
+            var baseOid = baseKind == SideKind.Absent ? null : fields[2];
+            var headOid = headKind == SideKind.Absent ? null : fields[3];
+
+            var paths = secondPath is null ? new[] { firstPath } : [firstPath, secondPath];
+            var decoded = new List<string>(paths.Length);
+            var allUtf8 = true;
+            foreach (var bytes in paths)
             {
-                continue; // mode-only change: same blob on both sides (D-10)
+                try
+                {
+                    decoded.Add(StrictUtf8.GetString(bytes));
+                }
+                catch (DecoderFallbackException)
+                {
+                    allUtf8 = false;
+                    decoded.Add(Encoding.UTF8.GetString(bytes));
+                }
             }
 
-            string path;
-            try
+            if (!allUtf8)
             {
-                path = StrictUtf8.GetString(pathBytes);
-            }
-            catch (DecoderFallbackException)
-            {
-                unmodelled.Add(new UnmodelledFile(Encoding.UTF8.GetString(pathBytes), "non-utf8-path"));
+                // Both paths of a rename are reported: neither side can be told apart by path.
+                unmodelled.AddRange(decoded.Select(p => new UnmodelledFile(p, "non-utf8-path")));
                 continue;
             }
 
-            files.Add(new ChangedFile(path, baseBlob, headBlob));
+            if (isRename)
+            {
+                var score = int.Parse(status[1..], System.Globalization.CultureInfo.InvariantCulture);
+                if (score > 100)
+                {
+                    throw new VdiffException("unexpected diff-tree record");
+                }
+
+                entries.Add(new ChangeEntry(decoded[1], decoded[0], baseKind, headKind, baseOid, headOid, score));
+                renames.Add(new RenamePair(decoded[0], decoded[1], score));
+            }
+            else
+            {
+                entries.Add(new ChangeEntry(decoded[0], null, baseKind, headKind, baseOid, headOid, null));
+            }
         }
 
-        return new ChangeList(
-            files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList(),
-            unmodelled.OrderBy(u => u.Path, StringComparer.Ordinal).ToList());
+        return new ChangeSet(
+            entries.OrderBy(e => e.Path, StringComparer.Ordinal).ToList(),
+            renames.OrderBy(r => r.NewPath, StringComparer.Ordinal).ToList(),
+            unmodelled.OrderBy(u => u.Path, StringComparer.Ordinal).ToList(),
+            RenameLimitHit: false,
+            Hunks: []);
     }
 
-    static string? RegularBlob(string mode, string oid) =>
-        (mode == "100644" || mode == "100755") && !IsZeroId(oid) ? oid : null;
+    static byte[] ReadFieldBytes(byte[] raw, ref int position)
+    {
+        var end = Array.IndexOf(raw, (byte)0, position);
+        if (end < 0)
+        {
+            throw new VdiffException("truncated diff-tree record");
+        }
+
+        var bytes = raw.AsSpan(position, end - position).ToArray();
+        position = end + 1;
+        return bytes;
+    }
+
+    static string ReadField(byte[] raw, ref int position) => Encoding.ASCII.GetString(ReadFieldBytes(raw, ref position));
+
+    static SideKind KindOf(string mode, string oid)
+    {
+        if (mode == "000000" || IsZeroId(oid))
+        {
+            return SideKind.Absent;
+        }
+
+        return mode switch
+        {
+            "100644" or "100755" => SideKind.Regular,
+            "120000" => SideKind.Symlink,
+            "160000" => SideKind.Submodule,
+            _ => throw new VdiffException("unexpected diff-tree record"),
+        };
+    }
 
     // ---- repository location ----
 

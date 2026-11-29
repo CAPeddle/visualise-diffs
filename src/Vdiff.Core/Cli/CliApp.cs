@@ -19,12 +19,14 @@ namespace Vdiff.Core.Cli;
 /// without changing the process-wide environment.
 /// </param>
 /// <param name="TreesParent">The directory the exported trees are created under instead of the system temporary directory.</param>
+/// <param name="RenameLimit">The rename limit passed to git instead of <see cref="GitObjectReader.DefaultRenameLimit"/>, so a small repository can reach the limit.</param>
 internal sealed record CliHooks(
     Action? AfterPipeline = null,
     Action? AfterSecondCheck = null,
     Action<string>? AfterHeld = null,
     Func<string, string?>? GetEnvironmentVariable = null,
-    string? TreesParent = null);
+    string? TreesParent = null,
+    int? RenameLimit = null);
 
 /// <summary>
 /// The whole tool behind <c>Main</c>: returns 0 on success and 1 on any failure (R27 contract)
@@ -58,6 +60,13 @@ public static class CliApp
     /// <summary>The refusal for a tree directory inside the repository or a protected directory: fixed text, no path.</summary>
     public const string TreeRootRefusal =
         "the temporary directory for the exported trees must not lie inside the analysed repository or a protected directory";
+
+    /// <summary>
+    /// Printed on stdout after the success line when git stopped rename detection at its limit (D-20). Fixed
+    /// text: stderr stays empty on a successful run.
+    /// </summary>
+    public const string RenameLimitLine =
+        "vdiff: rename detection stopped at its limit of 1000 files; some renamed files are listed as deleted and added\n";
 
     /// <summary>The most directories <see cref="ProtectedDirectoriesVariable"/> may list.</summary>
     public const int MaxProtectedDirectories = 8;
@@ -113,7 +122,8 @@ public static class CliApp
             var command = CppSidecar.Locate();
             var result = TracerPipeline.Run(
                 reader, new TreeExporter(repoPath), baseId, headId, workspace.Roots,
-                new ScopeFilter(options.Include), options.Blank, command, SidecarLimits.Default);
+                new ScopeFilter(options.Include), options.Blank, command, SidecarLimits.Default,
+                renameLimit: hooks?.RenameLimit ?? GitObjectReader.DefaultRenameLimit);
 
             var mermaid = MermaidWriter.Render(result.Diff);
             var html = HtmlWriter.Render(result.Diff, mermaid, result.Meta);
@@ -130,6 +140,11 @@ public static class CliApp
             OutputWriter.WriteAll(held, result.Base, result.Head, result.Diff, mermaid, html, result.Meta);
 
             stdout.Write($"vdiff: wrote {OutputWriter.FileNames.Count} files to {outPath}\n");
+            if (result.Changes.RenameLimitHit)
+            {
+                stdout.Write(RenameLimitLine);
+            }
+
             return 0;
         }
         catch (VdiffException e)

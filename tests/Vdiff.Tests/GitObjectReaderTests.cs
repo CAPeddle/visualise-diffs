@@ -144,7 +144,7 @@ public class GitObjectReaderTests
         {
             "version" => GitObjectReader.VersionArguments(),
             "resolve" => GitObjectReader.ResolveCommitArguments("repo", id),
-            "diff-tree" => GitObjectReader.DiffTreeArguments("repo", id, id),
+            "diff-tree" => GitObjectReader.DiffTreeArguments("repo", id, id, GitObjectReader.DefaultRenameLimit),
             "ls-tree" => TreeExporter.ListTreeArguments("repo", id),
             _ => GitObjectReader.CatFileBatchArguments("repo"),
         };
@@ -162,25 +162,40 @@ public class GitObjectReaderTests
         Assert.Equal(id + "^{commit}", resolve[^1]);
         Assert.True(resolve.ToList().IndexOf("--end-of-options") < resolve.ToList().IndexOf(id + "^{commit}"));
 
-        var diff = GitObjectReader.DiffTreeArguments("repo", id, id);
+        var diff = GitObjectReader.DiffTreeArguments("repo", id, id, GitObjectReader.DefaultRenameLimit);
         Assert.Contains("diff-tree", diff);
         Assert.Contains("--raw", diff);
         Assert.Contains("-z", diff);
-        Assert.Contains("--no-renames", diff);
+        Assert.Contains("-M50%", diff);
+        Assert.Contains("-l1000", diff);
+        Assert.DoesNotContain("--no-renames", diff);
         Assert.Contains("--no-abbrev", diff);
+        Assert.DoesNotContain("-w", diff); // -w would drop whitespace-only changes from the raw list
+    }
+
+    [Fact]
+    public void The_diff_arguments_carry_the_rename_limit_and_refuse_one_out_of_range()
+    {
+        var id = new string('a', 40);
+
+        Assert.Contains("-l7", GitObjectReader.DiffTreeArguments("repo", id, id, 7));
+        Assert.Contains("-l100000", GitObjectReader.DiffTreeArguments("repo", id, id, 100_000));
+        Assert.Throws<VdiffException>(() => GitObjectReader.DiffTreeArguments("repo", id, id, 0));
+        Assert.Throws<VdiffException>(() => GitObjectReader.DiffTreeArguments("repo", id, id, 100_001));
     }
 
     [Fact]
     public void The_diff_arguments_refuse_anything_but_a_full_hex_id()
     {
-        Assert.Throws<VdiffException>(() => GitObjectReader.DiffTreeArguments("repo", "HEAD", new string('a', 40)));
-        Assert.Throws<VdiffException>(() => GitObjectReader.DiffTreeArguments("repo", new string('a', 40), "--output=x"));
+        const int limit = GitObjectReader.DefaultRenameLimit;
+        Assert.Throws<VdiffException>(() => GitObjectReader.DiffTreeArguments("repo", "HEAD", new string('a', 40), limit));
+        Assert.Throws<VdiffException>(() => GitObjectReader.DiffTreeArguments("repo", new string('a', 40), "--output=x", limit));
     }
 
-    // ---- ListChanged / ParseDiffTree ----
+    // ---- ListChanges / ParseDiffTree ----
 
     [Fact]
-    public void ListChanged_returns_added_modified_and_deleted_files_sorted_by_ordinal_path()
+    public void ListChanges_returns_added_modified_and_deleted_files_sorted_by_ordinal_path()
     {
         using var repo = new SyntheticRepo();
         repo.Write("b.h", "b1\n");
@@ -197,23 +212,28 @@ public class GitObjectReaderTests
         var headId = repo.Commit("head");
         var reader = new GitObjectReader(repo.RepoDir);
 
-        var changes = reader.ListChanged(baseId, headId);
+        var changes = reader.ListChanges(baseId, headId);
 
-        Assert.Equal(["b.h", "gone.cpp", "new.h"], changes.Files.Select(f => f.Path));
-        var b = changes.Files[0];
-        Assert.Equal(oldB, b.BaseBlob);
-        Assert.Equal(BlobId(repo, "b.h"), b.HeadBlob);
-        var gone = changes.Files[1];
-        Assert.Equal(oldGone, gone.BaseBlob);
-        Assert.Null(gone.HeadBlob);
-        var added = changes.Files[2];
-        Assert.Null(added.BaseBlob);
-        Assert.Equal(BlobId(repo, "new.h"), added.HeadBlob);
+        Assert.Equal(["b.h", "gone.cpp", "new.h"], changes.Entries.Select(f => f.Path));
+        var b = changes.Entries[0];
+        Assert.Equal(oldB, b.BaseOid);
+        Assert.Equal(BlobId(repo, "b.h"), b.HeadOid);
+        Assert.Equal((SideKind.Regular, SideKind.Regular), (b.BaseKind, b.HeadKind));
+        var gone = changes.Entries[1];
+        Assert.Equal(oldGone, gone.BaseOid);
+        Assert.Null(gone.HeadOid);
+        Assert.Equal((SideKind.Regular, SideKind.Absent), (gone.BaseKind, gone.HeadKind));
+        var added = changes.Entries[2];
+        Assert.Null(added.BaseOid);
+        Assert.Equal(BlobId(repo, "new.h"), added.HeadOid);
+        Assert.Equal((SideKind.Absent, SideKind.Regular), (added.BaseKind, added.HeadKind));
         Assert.Empty(changes.Unmodelled);
+        Assert.Empty(changes.Renames);
+        Assert.False(changes.RenameLimitHit);
     }
 
     [Fact]
-    public void ListChanged_orders_upper_case_before_lower_case_by_ordinal_comparison()
+    public void ListChanges_orders_upper_case_before_lower_case_by_ordinal_comparison()
     {
         using var repo = new SyntheticRepo();
         repo.Write("keep.h", "k\n");
@@ -225,13 +245,13 @@ public class GitObjectReaderTests
         var headId = repo.Commit("head");
         var reader = new GitObjectReader(repo.RepoDir);
 
-        var paths = reader.ListChanged(baseId, headId).Files.Select(f => f.Path).ToArray();
+        var paths = reader.ListChanges(baseId, headId).Entries.Select(f => f.Path).ToArray();
 
         Assert.Equal(["B.h", "Z.h", "a.h", "sub/c.h"], paths);
     }
 
     [Fact]
-    public void ListChanged_judges_each_side_by_its_own_mode()
+    public void ListChanges_judges_each_side_by_its_own_mode()
     {
         using var repo = new SyntheticRepo();
         repo.Write("f.h", "regular\n");
@@ -242,16 +262,17 @@ public class GitObjectReaderTests
         var headId = repo.Commit("head");
         var reader = new GitObjectReader(repo.RepoDir);
 
-        var changes = reader.ListChanged(baseId, headId);
+        var changes = reader.ListChanges(baseId, headId);
 
-        var file = Assert.Single(changes.Files);
+        var file = Assert.Single(changes.Entries);
         Assert.Equal("f.h", file.Path);
-        Assert.Equal(oldBlob, file.BaseBlob);
-        Assert.Null(file.HeadBlob);
+        Assert.Equal(oldBlob, file.BaseOid);
+        Assert.Equal(linkTarget, file.HeadOid);
+        Assert.Equal((SideKind.Regular, SideKind.Symlink), (file.BaseKind, file.HeadKind));
     }
 
     [Fact]
-    public void ListChanged_drops_mode_only_changes_gitlinks_and_symlinks()
+    public void ListChanges_keeps_mode_only_changes_gitlinks_and_symlinks_with_their_kinds()
     {
         using var repo = new SyntheticRepo();
         repo.Write("run.h", "same\n");
@@ -263,21 +284,26 @@ public class GitObjectReaderTests
         var headId = repo.Commit("head");
         var reader = new GitObjectReader(repo.RepoDir);
 
-        var changes = reader.ListChanged(baseId, headId);
+        var changes = reader.ListChanges(baseId, headId);
 
-        Assert.Empty(changes.Files);
+        Assert.Equal(["link.h", "module", "run.h"], changes.Entries.Select(e => e.Path));
+        Assert.Equal((SideKind.Absent, SideKind.Symlink), (changes.Entries[0].BaseKind, changes.Entries[0].HeadKind));
+        Assert.Equal((SideKind.Absent, SideKind.Submodule), (changes.Entries[1].BaseKind, changes.Entries[1].HeadKind));
+        var modeOnly = changes.Entries[2];
+        Assert.Equal((SideKind.Regular, SideKind.Regular), (modeOnly.BaseKind, modeOnly.HeadKind));
+        Assert.Equal(modeOnly.BaseOid, modeOnly.HeadOid);
         Assert.Empty(changes.Unmodelled);
     }
 
     [Fact]
-    public void ListChanged_of_identical_commits_is_empty()
+    public void ListChanges_of_identical_commits_is_empty()
     {
         using var repo = new SyntheticRepo();
         repo.Write("a.h", "a\n");
         var id = repo.Commit("one");
         var reader = new GitObjectReader(repo.RepoDir);
 
-        Assert.Empty(reader.ListChanged(id, id).Files);
+        Assert.Empty(reader.ListChanges(id, id).Entries);
     }
 
     [Fact]
@@ -293,12 +319,53 @@ public class GitObjectReaderTests
 
         var changes = GitObjectReader.ParseDiffTree(raw);
 
-        Assert.Equal(["del.h", "mod.h", "new.h", "type.h"], changes.Files.Select(f => f.Path));
-        Assert.Equal((a, (string?)null), (changes.Files[0].BaseBlob!, changes.Files[0].HeadBlob));
-        Assert.Equal((a, b), (changes.Files[1].BaseBlob!, changes.Files[1].HeadBlob!));
-        Assert.Equal(((string?)null, a), (changes.Files[2].BaseBlob, changes.Files[2].HeadBlob));
-        Assert.Equal((a, (string?)null), (changes.Files[3].BaseBlob!, changes.Files[3].HeadBlob));
-        Assert.DoesNotContain(changes.Files, f => f.BaseBlob == Zero40 || f.HeadBlob == Zero40);
+        Assert.Equal(["del.h", "mod.h", "new.h", "type.h"], changes.Entries.Select(f => f.Path));
+        Assert.Equal((a, (string?)null), (changes.Entries[0].BaseOid!, changes.Entries[0].HeadOid));
+        Assert.Equal((a, b), (changes.Entries[1].BaseOid!, changes.Entries[1].HeadOid!));
+        Assert.Equal(((string?)null, a), (changes.Entries[2].BaseOid, changes.Entries[2].HeadOid));
+        Assert.Equal((a, b), (changes.Entries[3].BaseOid!, changes.Entries[3].HeadOid!));
+        Assert.Equal((SideKind.Regular, SideKind.Symlink), (changes.Entries[3].BaseKind, changes.Entries[3].HeadKind));
+        Assert.DoesNotContain(changes.Entries, f => f.BaseOid == Zero40 || f.HeadOid == Zero40);
+    }
+
+    [Fact]
+    public void ParseDiffTree_reads_a_rename_record_with_its_score_and_both_paths()
+    {
+        var a = new string('a', 40);
+        var b = new string('b', 40);
+        var raw = Raw($":100644 100644 {a} {b} R084\0old/name.h\0new/name.h\0");
+
+        var changes = GitObjectReader.ParseDiffTree(raw);
+
+        var entry = Assert.Single(changes.Entries);
+        Assert.Equal(new ChangeEntry("new/name.h", "old/name.h", SideKind.Regular, SideKind.Regular, a, b, 84), entry);
+        Assert.Equal("old/name.h", entry.BasePath);
+        Assert.Equal([new RenamePair("old/name.h", "new/name.h", 84)], changes.Renames);
+    }
+
+    [Theory]
+    [InlineData("100664")]
+    [InlineData("040000")]
+    public void ParseDiffTree_rejects_a_mode_it_does_not_know(string mode)
+    {
+        var a = new string('a', 40);
+        var b = new string('b', 40);
+
+        Assert.Throws<VdiffException>(() => GitObjectReader.ParseDiffTree(Raw($":100644 {mode} {a} {b} M\0x.h\0")));
+    }
+
+    [Theory]
+    [InlineData("C100")]
+    [InlineData("R101")]
+    [InlineData("R10")]
+    [InlineData("U")]
+    [InlineData("X")]
+    public void ParseDiffTree_rejects_a_status_it_does_not_know(string status)
+    {
+        var a = new string('a', 40);
+        var b = new string('b', 40);
+
+        Assert.Throws<VdiffException>(() => GitObjectReader.ParseDiffTree(Raw($":100644 100644 {a} {b} {status}\0x.h\0y.h\0")));
     }
 
     [Fact]
@@ -314,7 +381,7 @@ public class GitObjectReaderTests
 
         var changes = GitObjectReader.ParseDiffTree(raw);
 
-        Assert.Equal(["ok.h"], changes.Files.Select(f => f.Path));
+        Assert.Equal(["ok.h"], changes.Entries.Select(f => f.Path));
         var skipped = Assert.Single(changes.Unmodelled);
         Assert.Equal("non-utf8-path", skipped.Reason);
     }

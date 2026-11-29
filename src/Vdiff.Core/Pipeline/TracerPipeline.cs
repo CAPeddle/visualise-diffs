@@ -6,11 +6,16 @@ using Vdiff.Core.Scope;
 
 namespace Vdiff.Core.Pipeline;
 
-public sealed record PipelineResult(ModelFile Base, ModelFile Head, DiffFile Diff, RunMeta Meta);
+/// <summary>
+/// The outputs of one run. <paramref name="Changes"/> carries the change list, git's rename pairs and the
+/// whitespace-blind hunks as internal records for Phase 5; no output file or schema reads them (D-18).
+/// </summary>
+public sealed record PipelineResult(ModelFile Base, ModelFile Head, DiffFile Diff, RunMeta Meta, ChangeSet Changes);
 
 /// <summary>
 /// The tracer pipeline (D-10): both trees are listed and exported into the given tree roots, the
-/// changed in-scope files of each side are read from that side's exported tree, one sidecar call
+/// changed in-scope files of each side are read from that side's exported tree (a renamed file's base
+/// side at its old path, its head side at its new path), one sidecar call
 /// per commit builds a model per side, and the differ compares them. File content reaches the
 /// sidecar only through the exported trees (D-01, D-03). The pipeline resolves no ids and writes
 /// only into the tree roots it is given, never into the repository, so a test can drive it
@@ -31,27 +36,33 @@ public static class TracerPipeline
         IReadOnlyList<string> blank,
         SidecarCommand command,
         SidecarLimits limits,
-        long maxSidecarInputBytes = MaxSidecarInputBytes)
+        long maxSidecarInputBytes = MaxSidecarInputBytes,
+        int renameLimit = GitObjectReader.DefaultRenameLimit)
     {
         // Both trees first, so a missing object fails the run before any diff or extraction (D-10).
         var baseListing = exporter.List(baseId);
         var headListing = exporter.List(headId);
 
-        var changes = reader.ListChanged(baseId, headId);
+        var changes = reader.ListChanges(baseId, headId, renameLimit);
 
         var baseExport = exporter.Export(baseListing, roots.BaseRoot, ExportLimits.Default);
         var headExport = exporter.Export(headListing, roots.HeadRoot, ExportLimits.Default);
 
         // Only changed, in-scope C++ files are extracted, each side from its own exported tree (D-10).
-        var inScope = changes.Files.Where(f => scope.IsInScope(f.Path)).ToList();
+        // A side is read only when it is a regular file in scope, at its own path: a rename's base side at the
+        // old path, its head side at the new one, so the result equals the delete-plus-add view. A regular-to-
+        // regular change with one path and one blob is a mode change with nothing to re-extract.
+        var extractable = changes.Entries.Where(e => !IsModeOnlyChange(e)).ToList();
         // A path git could not give as UTF-8 cannot be told apart by side, so it is unmodelled on both.
         var pathLevel = changes.Unmodelled.Where(u => scope.IsInScope(u.Path)).ToList();
 
         var (builtBase, _) = BuildSide(
-            baseExport, inScope.Where(f => f.BaseBlob is not null).Select(f => f.Path),
+            baseExport,
+            extractable.Where(e => e.BaseKind == SideKind.Regular && scope.IsInScope(e.BasePath)).Select(e => e.BasePath),
             pathLevel, blank, command, limits, maxSidecarInputBytes);
         var (builtHead, headResponse) = BuildSide(
-            headExport, inScope.Where(f => f.HeadBlob is not null).Select(f => f.Path),
+            headExport,
+            extractable.Where(e => e.HeadKind == SideKind.Regular && scope.IsInScope(e.Path)).Select(e => e.Path),
             pathLevel, blank, command, limits, maxSidecarInputBytes);
 
         // Every writer and the differ read canonical order (R-23).
@@ -73,8 +84,14 @@ public static class TracerPipeline
                 ]),
             ]);
 
-        return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta);
+        return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta, changes);
     }
+
+    static bool IsModeOnlyChange(ChangeEntry entry) =>
+        entry.OldPath is null
+        && entry.BaseKind == SideKind.Regular
+        && entry.HeadKind == SideKind.Regular
+        && string.Equals(entry.BaseOid, entry.HeadOid, StringComparison.Ordinal);
 
     static (ModelFile Model, SidecarResponse Response) BuildSide(
         ExportResult export,
