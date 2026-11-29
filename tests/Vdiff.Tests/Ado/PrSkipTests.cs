@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Vdiff.Core.Ado;
 using Vdiff.Core.Cli;
+using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Tests.Contract;
@@ -91,6 +92,36 @@ public class PrSkipTests
         Assert.Equal(0, exit);
         Assert.Equal(CliApp.SkipLine(SkipReasons.Fork), stdout);
         AssertSkipFile(repo, SkipReasons.Fork);
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox));
+    }
+
+    [Fact]
+    public void A_draft_on_a_depth_one_checkout_is_skipped_and_a_non_draft_on_it_fails_with_the_fetch_depth_message()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        repo.Branch("pr-merge", pr.Merge);
+        var clone = repo.CloneShallow("shallow", depth: 1, branch: "pr-merge");
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+
+        var draft = FakeAdoHandler.Json("{\"pullRequestId\": 7, \"isDraft\": true}");
+        var exit = Run(clone, repo.OutDir, PrAnalysisTests.PrHooks(variables, new CliHooks(CreateAdoHandler: () => draft)), out var stdout, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(CliApp.SkipLine(SkipReasons.Draft), stdout);
+        AssertSkipFile(repo, SkipReasons.Draft);
+        Assert.Single(draft.Requests);
+
+        File.Delete(Path.Combine(repo.OutDir, SkipFile.FileName));
+        var notDraft = FakeAdoHandler.NotDraft();
+        exit = Run(clone, repo.OutDir, PrAnalysisTests.PrHooks(variables, new CliHooks(CreateAdoHandler: () => notDraft)), out stdout, out stderr);
+
+        Assert.Equal(1, exit);
+        Assert.Equal("vdiff: " + GitObjectReader.ShallowCloneMessage + "\n", stderr);
+        Assert.Equal("", stdout);
+        Assert.Empty(OutEntries(repo));
         Assert.Empty(Directory.GetFileSystemEntries(sandbox));
     }
 

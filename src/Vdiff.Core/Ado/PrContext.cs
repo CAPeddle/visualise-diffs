@@ -156,7 +156,8 @@ public sealed partial record PrContext(
 
     static string RequireGuid(string? value, string name, string environmentName)
     {
-        if (value is null || !Guid.TryParseExact(value, "D", out _))
+        // TryParseExact tolerates surrounding white space, so the length is checked too: 36 characters, nothing more.
+        if (value is null || value.Length != 36 || !Guid.TryParseExact(value, "D", out _))
         {
             throw Malformed(name, environmentName);
         }

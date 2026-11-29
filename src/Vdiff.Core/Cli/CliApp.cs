@@ -42,9 +42,11 @@ internal sealed record CliHooks(
 /// the repository a second time (a link may have been swapped in while the pipeline ran), and only
 /// then create and hold <c>--out</c> and write the five files, so a failure before the write leaves
 /// it absent or untouched (T-01-28). In pull-request mode (<c>--pr</c>) the order is: the pull-request
-/// variables (validated before any git call, D-13), the repository, the <c>--out</c> check, the history
-/// (head is the source commit, base the merge base with the target tip, D-02, D-17), the trees (under
-/// <c>Agent.TempDirectory</c>), the pipeline, the write.
+/// variables (validated before any git call, D-13), the access token (read once and removed from the process
+/// environment before the first child process, T-03-29), the repository, the <c>--out</c> check, the skips (a fork
+/// pull request by variable with no network call, a draft by one read-only lookup that fails closed, D-14 to D-16:
+/// <c>skip.json</c> only, exit 0), the history (head is the source commit, base the merge base with the target tip,
+/// D-02, D-17), the trees (under <c>Agent.TempDirectory</c>), the pipeline, the write.
 /// </summary>
 public static class CliApp
 {
