@@ -129,6 +129,7 @@ public static class CliApp
 
             string baseId;
             string headId;
+            Comparison? comparison = null;
             if (pr is null)
             {
                 baseId = reader.ResolveCommit(options.Base);
@@ -137,7 +138,7 @@ public static class CliApp
             else
             {
                 // D-02, D-17: head is the PR source commit whatever is checked out; base the merge base.
-                var comparison = ComparisonResolver.ResolvePullRequest(reader, pr.SourceCommitId, pr.SourceVersion, pr.TargetBranch);
+                comparison = ComparisonResolver.ResolvePullRequest(reader, pr.SourceCommitId, pr.SourceVersion, pr.TargetBranch);
                 baseId = comparison.BaseId;
                 headId = comparison.HeadId;
             }
@@ -158,8 +159,12 @@ public static class CliApp
                 scope, options.Blank, command, SidecarLimits.Default,
                 renameLimit: hooks?.RenameLimit ?? GitObjectReader.DefaultRenameLimit);
 
+            // D-12: the merge bases besides the one used are recorded in PR mode (null leaves the file as it was;
+            // offline mode never sets it). Replaced before the report is rendered, so both carry the same meta.
+            var meta = comparison is null ? result.Meta : result.Meta with { OtherMergeBases = comparison.OtherMergeBases };
+
             var mermaid = MermaidWriter.Render(result.Diff);
-            var html = HtmlWriter.Render(result.Diff, mermaid, result.Meta);
+            var html = HtmlWriter.Render(result.Diff, mermaid, meta);
 
             // Test seam for the swap between the check and the write (WR-02); null in production.
             hooks?.AfterPipeline?.Invoke();
@@ -170,7 +175,7 @@ public static class CliApp
 
             using var held = HeldDirectory.Create(resolvedOut, p => FindRefusal(p, location, protectedDirectories));
             hooks?.AfterHeld?.Invoke(held.Path);
-            OutputWriter.WriteAll(held, result.Base, result.Head, result.Diff, mermaid, html, result.Meta);
+            OutputWriter.WriteAll(held, result.Base, result.Head, result.Diff, mermaid, html, meta);
 
             stdout.Write($"vdiff: wrote {OutputWriter.FileNames.Count} files to {outPath}\n");
             if (result.Changes.RenameLimitHit)
