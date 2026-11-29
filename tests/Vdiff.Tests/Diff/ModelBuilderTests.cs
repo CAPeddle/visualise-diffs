@@ -123,7 +123,13 @@ public class ModelBuilderTests
     [Fact]
     public void Unmodelled_entries_of_every_reason_are_kept_sorted_and_counted_by_the_diff()
     {
-        string[] reasons = ["too-large", "object-missing", "total-too-large", "non-utf8-path"];
+        string[] reasons =
+        [
+            ExclusionReasons.Code(ExclusionReasons.Head, ExportReasons.TooLarge),
+            ExclusionReasons.Code(ExclusionReasons.Base, ExportReasons.Symlink),
+            ExclusionReasons.Code(ExclusionReasons.Both, ExportReasons.TotalTooLarge),
+            ExportReasons.NonUtf8Path,
+        ];
         var read = reasons.Select((r, i) => new UnmodelledFile("r" + i + ".h", r)).ToList();
         var response = Response(
             new SidecarFile { Path = "t.h", Status = "timeout" },

@@ -1,4 +1,5 @@
 using Vdiff.Core.Diff;
+using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 
@@ -329,13 +330,19 @@ public class ModelDifferTests
             diff.Warnings);
     }
 
+    /// <summary>The six reasons a model can carry: the sidecar's two, the path-level one and three side-coded ones (D-11).</summary>
+    public static TheoryData<string> UnmodelledReasons() => new()
+    {
+        ModelBuilder.ReasonParseTimeout,
+        ModelBuilder.ReasonParseError,
+        ExclusionReasons.Code(ExclusionReasons.Head, ExportReasons.TooLarge),
+        ExclusionReasons.Code(ExclusionReasons.Both, ExportReasons.TotalTooLarge),
+        ExclusionReasons.Code(ExclusionReasons.Base, ExportReasons.Symlink),
+        ExportReasons.NonUtf8Path,
+    };
+
     [Theory]
-    [InlineData("parse-timeout")]
-    [InlineData("parse-error")]
-    [InlineData("too-large")]
-    [InlineData("object-missing")]
-    [InlineData("total-too-large")]
-    [InlineData("non-utf8-path")]
+    [MemberData(nameof(UnmodelledReasons))]
     public void Every_unmodelled_reason_is_counted_on_its_side(string reason)
     {
         var entries = new[] { new UnmodelledEntry("a.h", reason), new UnmodelledEntry("b.h", reason) };
@@ -344,6 +351,48 @@ public class ModelDifferTests
         Assert.Equal(new UnmodelledCounts(Base: 2, Head: 1), diff.Summary.Unmodelled);
         Assert.Contains("base: 2 file(s) not modelled", diff.Warnings);
         Assert.Contains("head: 1 file(s) not modelled", diff.Warnings);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void A_side_coded_reason_on_either_side_adds_the_excluded_files_warning_exactly_once(bool onBase, bool onHead)
+    {
+        UnmodelledEntry[] coded = [new("a.h", ExclusionReasons.Code(ExclusionReasons.Both, ExportReasons.CaseCollision))];
+
+        var diff = ModelDiffer.Diff(Model([], unmodelled: onBase ? coded : []), Model([], unmodelled: onHead ? coded : []));
+
+        Assert.Single(diff.Warnings, ModelDiffer.ExcludedFilesWarning);
+    }
+
+    [Fact]
+    public void Reasons_without_a_side_do_not_add_the_excluded_files_warning()
+    {
+        UnmodelledEntry[] uncoded =
+        [
+            new("a.h", ModelBuilder.ReasonParseError),
+            new("b.h", ModelBuilder.ReasonParseTimeout),
+            new("c.h", ExportReasons.NonUtf8Path),
+        ];
+
+        var diff = ModelDiffer.Diff(Model([], unmodelled: uncoded), Model([], unmodelled: uncoded));
+
+        Assert.DoesNotContain(ModelDiffer.ExcludedFilesWarning, diff.Warnings);
+        Assert.Contains("base: 3 file(s) not modelled", diff.Warnings);
+    }
+
+    [Theory]
+    [InlineData("head-symlink", true)]
+    [InlineData("base-too-large", true)]
+    [InlineData("both-case-collision", true)]
+    [InlineData("header-too-large", false)]
+    [InlineData("heading-x", false)]
+    [InlineData("non-utf8-path", false)]
+    [InlineData("parse-error", false)]
+    public void IsSideCoded_is_true_only_for_a_base_head_or_both_prefix(string reason, bool expected)
+    {
+        Assert.Equal(expected, ExclusionReasons.IsSideCoded(reason));
     }
 
     [Fact]
