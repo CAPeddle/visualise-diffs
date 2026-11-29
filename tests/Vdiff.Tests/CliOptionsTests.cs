@@ -118,6 +118,91 @@ public class CliOptionsTests
     }
 
     [Fact]
+    public void Pr_is_a_flag_without_a_value_that_replaces_base_and_head()
+    {
+        var options = CliOptions.Parse(["--pr", "--repo", "r", "--out", "o"]);
+
+        Assert.True(options.Pr);
+        Assert.Equal("", options.Base);
+        Assert.Equal("", options.Head);
+        Assert.Equal("r", options.Repo);
+        Assert.Equal("o", options.Out);
+        Assert.False(options.KeepTrees);
+
+        // Anywhere on the line, and next to --keep-trees: it consumes nothing that follows.
+        var spread = CliOptions.Parse(["--repo", "r", "--pr", "--keep-trees", "--out", "o"]);
+        Assert.True(spread.Pr);
+        Assert.True(spread.KeepTrees);
+        Assert.False(CliOptions.Parse(Valid()).Pr);
+    }
+
+    [Theory]
+    [InlineData("--base")]
+    [InlineData("--head")]
+    public void Pr_together_with_base_or_head_is_an_error_naming_pr(string flag)
+    {
+        var args = new[] { "--pr", "--repo", "r", "--out", "o", flag, Hex };
+
+        var error = Assert.Throws<VdiffException>(() => CliOptions.Parse(args));
+
+        Assert.Equal("--pr cannot be combined with --base or --head", error.Message);
+    }
+
+    [Fact]
+    public void Pr_together_with_both_base_and_head_is_an_error_even_when_they_are_valid()
+    {
+        var error = Assert.Throws<VdiffException>(() => CliOptions.Parse(Valid("--pr")));
+
+        Assert.Contains("--pr", error.Message);
+    }
+
+    [Fact]
+    public void Pr_given_twice_is_an_error_and_pr_still_needs_repo_and_out()
+    {
+        var twice = Assert.Throws<VdiffException>(() => CliOptions.Parse(["--pr", "--pr", "--repo", "r", "--out", "o"]));
+        Assert.Equal("--pr may be given only once", twice.Message);
+
+        Assert.Contains("--repo", Assert.Throws<VdiffException>(() => CliOptions.Parse(["--pr", "--out", "o"])).Message);
+        Assert.Contains("--out", Assert.Throws<VdiffException>(() => CliOptions.Parse(["--pr", "--repo", "r"])).Message);
+    }
+
+    [Fact]
+    public void Offline_mode_still_needs_base_and_head_and_the_usage_names_pr()
+    {
+        var withoutBase = Valid().ToList();
+        withoutBase.RemoveRange(withoutBase.IndexOf("--base"), 2);
+        Assert.Contains("--base", Assert.Throws<VdiffException>(() => CliOptions.Parse(withoutBase)).Message);
+
+        var withoutHead = Valid().ToList();
+        withoutHead.RemoveRange(withoutHead.IndexOf("--head"), 2);
+        Assert.Contains("--head", Assert.Throws<VdiffException>(() => CliOptions.Parse(withoutHead)).Message);
+
+        Assert.Contains("--pr", CliOptions.Usage);
+    }
+
+    [Fact]
+    public void Azure_devops_variables_never_change_an_offline_run()
+    {
+        var variables = new Dictionary<string, string>
+        {
+            ["SYSTEM_PULLREQUEST_PULLREQUESTID"] = "7",
+            ["SYSTEM_PULLREQUEST_SOURCECOMMITID"] = Hex,
+            ["SYSTEM_PULLREQUEST_TARGETBRANCH"] = "refs/heads/main",
+            ["BUILD_SOURCEVERSION"] = Hex,
+        };
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        // No --pr and no --base: still the offline error, whatever the pipeline variables say (D-13).
+        var exit = CliApp.Run(
+            ["--repo", "r", "--out", "o"], stdout, stderr,
+            new CliHooks(GetEnvironmentVariable: name => variables.TryGetValue(name, out var value) ? value : null));
+
+        Assert.Equal(1, exit);
+        Assert.Equal("vdiff: --base is required; try --help\n", stderr.ToString());
+    }
+
+    [Fact]
     public void Blank_names_must_be_ascii_identifiers_and_limits_hold()
     {
         Assert.Throws<VdiffException>(() => CliOptions.Parse(Valid("--blank", "1ABC")));
