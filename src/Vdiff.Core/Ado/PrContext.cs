@@ -11,12 +11,14 @@ namespace Vdiff.Core.Ado;
 /// type prints every property.
 /// </summary>
 /// <param name="PullRequestId"><c>System.PullRequest.PullRequestId</c>: a positive number of at most nine digits.</param>
+/// <param name="IsFork"><c>System.PullRequest.IsFork</c>: <c>True</c> or <c>False</c> in any letter case; a fork pull request is skipped before any network call (D-14).</param>
 /// <param name="SourceCommitId"><c>System.PullRequest.SourceCommitId</c>: the tip of the PR branch, the head of the comparison (D-02).</param>
 /// <param name="TargetBranch"><c>System.PullRequest.TargetBranch</c>: <c>refs/heads/&lt;name&gt;</c>.</param>
 /// <param name="SourceVersion"><c>Build.SourceVersion</c>: the merge commit the agent checked out; never analysed itself (D-02).</param>
 /// <param name="AgentTempDirectory"><c>Agent.TempDirectory</c>: an existing absolute directory, the parent of the exported trees (D-05).</param>
 public sealed partial record PrContext(
     int PullRequestId,
+    bool IsFork,
     string SourceCommitId,
     string TargetBranch,
     string SourceVersion,
@@ -24,6 +26,9 @@ public sealed partial record PrContext(
 {
     /// <summary>The environment name of <c>System.PullRequest.PullRequestId</c>.</summary>
     public const string PullRequestIdVariable = "SYSTEM_PULLREQUEST_PULLREQUESTID";
+
+    /// <summary>The environment name of <c>System.PullRequest.IsFork</c>.</summary>
+    public const string IsForkVariable = "SYSTEM_PULLREQUEST_ISFORK";
 
     /// <summary>The environment name of <c>System.PullRequest.SourceCommitId</c>.</summary>
     public const string SourceCommitIdVariable = "SYSTEM_PULLREQUEST_SOURCECOMMITID";
@@ -68,6 +73,8 @@ public sealed partial record PrContext(
             throw Malformed("System.PullRequest.PullRequestId", PullRequestIdVariable);
         }
 
+        var isFork = ParseIsFork(getEnvironmentVariable(IsForkVariable));
+
         var sourceCommit = RequireCommit(source, "System.PullRequest.SourceCommitId", SourceCommitIdVariable);
 
         if (target is null || !IsValidTargetBranch(target))
@@ -83,11 +90,27 @@ public sealed partial record PrContext(
             throw Malformed("Agent.TempDirectory", AgentTempDirectoryVariable);
         }
 
-        return new PrContext(pullRequestId, sourceCommit, target, version, temp);
+        return new PrContext(pullRequestId, isFork, sourceCommit, target, version, temp);
     }
 
     /// <summary>The branch name after <c>refs/heads/</c>; the target branch was validated, so the prefix is there.</summary>
     public string TargetBranchName => TargetBranch[BranchPrefix.Length..];
+
+    // Exactly True or False, any letter case: nothing else (empty, "yes", "1", a trailing space) is guessed at.
+    static bool ParseIsFork(string? value)
+    {
+        if (string.Equals(value, "True", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(value, "False", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        throw Malformed("System.PullRequest.IsFork", IsForkVariable);
+    }
 
     static string RequireCommit(string? value, string name, string environmentName)
     {

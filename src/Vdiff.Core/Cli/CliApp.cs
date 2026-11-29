@@ -1,6 +1,7 @@
 using Vdiff.Core.Ado;
 using Vdiff.Core.Extraction;
 using Vdiff.Core.Git;
+using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Core.Pipeline;
 using Vdiff.Core.Scope;
@@ -127,6 +128,13 @@ public static class CliApp
             var outPath = Path.GetFullPath(options.Out);
             _ = RefuseUnsafeOut(outPath, location, protectedDirectories);
 
+            // D-14, D-16: a fork pull request is skipped before any network call and any history operation, so
+            // a depth-1 checkout skips too. The tree workspace below is created only after this point.
+            if (pr is { IsFork: true })
+            {
+                return Skip(SkipReasons.Fork, outPath, location, protectedDirectories, stdout);
+            }
+
             string baseId;
             string headId;
             Comparison? comparison = null;
@@ -217,6 +225,28 @@ public static class CliApp
                 stdout.Write(line);
             }
         }
+    }
+
+    /// <summary>
+    /// The stdout line of a skipped pull request: fixed text, no identifier, LF-terminated. Only
+    /// <see cref="SkipReasons.Fork"/> and <see cref="SkipReasons.Draft"/> are skip reasons.
+    /// </summary>
+    internal static string SkipLine(string reason) => reason switch
+    {
+        SkipReasons.Fork => "vdiff: skipped: the pull request is from a fork; wrote skip.json and posted nothing\n",
+        SkipReasons.Draft => "vdiff: skipped: the pull request is a draft; wrote skip.json and posted nothing\n",
+        _ => throw new ArgumentOutOfRangeException(nameof(reason)),
+    };
+
+    // A skip writes skip.json and nothing else (D-16): the second containment check, the held directory, one
+    // file. Exit 0, stderr stays empty.
+    static int Skip(string reason, string outPath, RepoLocation location, IReadOnlyList<string> protectedDirectories, TextWriter stdout)
+    {
+        var resolvedOut = RefuseUnsafeOut(outPath, location, protectedDirectories);
+        using var held = HeldDirectory.Create(resolvedOut, p => FindRefusal(p, location, protectedDirectories));
+        OutputWriter.WriteSkip(held, new SkipFile(SkipFile.SchemaName, RunMeta.CurrentVdiffVersion, reason));
+        stdout.Write(SkipLine(reason));
+        return 0;
     }
 
     static int Fail(TextWriter stderr, string message)

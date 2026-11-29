@@ -28,7 +28,7 @@ public class PrAnalysisTests
     const string BetaV2 = "class Beta {\npublic:\n    long id() const;\n};\n";
 
     /// <summary>The commits of a scripted pull request: the branch point, the PR source, the target tip and the merge commit.</summary>
-    sealed record Pr(string BranchPoint, string Source, string TargetTip, string Merge);
+    internal sealed record Pr(string BranchPoint, string Source, string TargetTip, string Merge);
 
     /// <summary>
     /// main: c1, B (the branch point). feature: one commit H from B that changes a.h. With
@@ -36,7 +36,7 @@ public class PrAnalysisTests
     /// M merges H into the tip on a detached HEAD (--no-ff, the tip first), the way Azure Pipelines builds the merge
     /// of a pull request, and is left checked out with an uncommitted edit in the work tree.
     /// </summary>
-    static Pr BuildPr(SyntheticRepo repo, bool advanceMain)
+    internal static Pr BuildPrHistory(SyntheticRepo repo, bool advanceMain)
     {
         repo.Write("include/a.h", AlphaV1);
         repo.Write("include/b.h", BetaV1);
@@ -63,21 +63,41 @@ public class PrAnalysisTests
         return new Pr(branchPoint, source, tip, merge);
     }
 
-    static string NewSandbox(SyntheticRepo repo)
+    internal static string NewSandbox(SyntheticRepo repo)
     {
         var sandbox = Path.Combine(repo.Root, "agent-temp");
         Directory.CreateDirectory(sandbox);
         return sandbox;
     }
 
-    static Dictionary<string, string> Variables(Pr pr, string agentTemp, string targetBranch = "refs/heads/main") => new()
+    /// <summary>
+    /// Every variable a non-skipped pull-request run reads, keyed by the <see cref="PrContext"/> constants. The
+    /// dictionary is mutable: a test overrides or removes the entry it is about. This is the one place a variable
+    /// that becomes required is added, so no PR-mode test goes red for want of it.
+    /// </summary>
+    internal static Dictionary<string, string> PrVariables(
+        string sourceCommit, string mergeCommit, string agentTemp, string targetBranch = "refs/heads/main") => new()
     {
         [PrContext.PullRequestIdVariable] = "7",
-        [PrContext.SourceCommitIdVariable] = pr.Source,
+        [PrContext.IsForkVariable] = "False",
+        [PrContext.SourceCommitIdVariable] = sourceCommit,
         [PrContext.TargetBranchVariable] = targetBranch,
-        [PrContext.SourceVersionVariable] = pr.Merge,
+        [PrContext.SourceVersionVariable] = mergeCommit,
         [PrContext.AgentTempDirectoryVariable] = agentTemp,
     };
+
+    internal static Dictionary<string, string> PrVariables(Pr pr, string agentTemp, string targetBranch = "refs/heads/main") =>
+        PrVariables(pr.Source, pr.Merge, agentTemp, targetBranch);
+
+    /// <summary>
+    /// The hooks of a pull-request run: <paramref name="extra"/> (or none) with the environment reader replaced by
+    /// one over <paramref name="variables"/>, so no variable comes from the process environment.
+    /// </summary>
+    internal static CliHooks PrHooks(IReadOnlyDictionary<string, string?> variables, CliHooks? extra = null) =>
+        (extra ?? new CliHooks()) with
+        {
+            GetEnvironmentVariable = name => variables.TryGetValue(name, out var value) ? value : null,
+        };
 
     static int RunPr(SyntheticRepo repo, string repoPath, IReadOnlyDictionary<string, string> variables, out string stdout, out string stderr, params string[] extra)
     {
@@ -85,7 +105,7 @@ public class PrAnalysisTests
         using var errWriter = new StringWriter();
         var args = new List<string> { "--pr", "--repo", repoPath, "--out", repo.OutDir };
         args.AddRange(extra);
-        var hooks = new CliHooks(GetEnvironmentVariable: name => variables.TryGetValue(name, out var value) ? value : null);
+        var hooks = PrHooks(variables);
         var exit = CliApp.Run(args, outWriter, errWriter, hooks);
         stdout = outWriter.ToString();
         stderr = errWriter.ToString();
@@ -104,12 +124,12 @@ public class PrAnalysisTests
     public void A_pull_request_is_compared_from_its_branch_point_and_not_from_the_moved_target_or_the_merge_commit()
     {
         using var repo = new SyntheticRepo();
-        var pr = BuildPr(repo, advanceMain: true);
+        var pr = BuildPrHistory(repo, advanceMain: true);
         Assert.NotEqual(pr.BranchPoint, pr.TargetTip);
         var sandbox = NewSandbox(repo);
         var before = RepoSnapshot.Take(repo.Root, repo.OutDir);
 
-        var exit = RunPr(repo, repo.RepoDir, Variables(pr, sandbox), out _, out var stderr);
+        var exit = RunPr(repo, repo.RepoDir, PrVariables(pr, sandbox), out _, out var stderr);
 
         Assert.Equal("", stderr);
         Assert.Equal(0, exit);
@@ -135,11 +155,11 @@ public class PrAnalysisTests
     public void When_the_target_did_not_move_the_base_is_the_target_tip_itself()
     {
         using var repo = new SyntheticRepo();
-        var pr = BuildPr(repo, advanceMain: false);
+        var pr = BuildPrHistory(repo, advanceMain: false);
         Assert.Equal(pr.BranchPoint, pr.TargetTip);
         var sandbox = NewSandbox(repo);
 
-        var exit = RunPr(repo, repo.RepoDir, Variables(pr, sandbox), out _, out var stderr);
+        var exit = RunPr(repo, repo.RepoDir, PrVariables(pr, sandbox), out _, out var stderr);
 
         Assert.Equal("", stderr);
         Assert.Equal(0, exit);
@@ -154,10 +174,10 @@ public class PrAnalysisTests
     public void Keep_trees_in_pull_request_mode_keeps_them_under_the_agent_temp_directory()
     {
         using var repo = new SyntheticRepo();
-        var pr = BuildPr(repo, advanceMain: true);
+        var pr = BuildPrHistory(repo, advanceMain: true);
         var sandbox = NewSandbox(repo);
 
-        var exit = RunPr(repo, repo.RepoDir, Variables(pr, sandbox), out var stdout, out var stderr, "--keep-trees");
+        var exit = RunPr(repo, repo.RepoDir, PrVariables(pr, sandbox), out var stdout, out var stderr, "--keep-trees");
 
         Assert.Equal("", stderr);
         Assert.Equal(0, exit);
@@ -173,12 +193,12 @@ public class PrAnalysisTests
     public void An_agent_temp_directory_inside_the_work_tree_is_refused_like_a_tree_root_in_the_repository()
     {
         using var repo = new SyntheticRepo();
-        var pr = BuildPr(repo, advanceMain: true);
+        var pr = BuildPrHistory(repo, advanceMain: true);
         var inside = Path.Combine(repo.RepoDir, "agent-temp");
         Directory.CreateDirectory(inside);
         var before = RepoSnapshot.Take(repo.Root, repo.OutDir);
 
-        var exit = RunPr(repo, repo.RepoDir, Variables(pr, inside), out var stdout, out var stderr);
+        var exit = RunPr(repo, repo.RepoDir, PrVariables(pr, inside), out var stdout, out var stderr);
 
         Assert.Equal(1, exit);
         Assert.Equal("vdiff: " + CliApp.TreeRootRefusal + "\n", stderr);
@@ -224,7 +244,7 @@ public class PrAnalysisTests
         var (pr, firstBase, otherBase) = BuildCrissCrossPr(repo);
         var sandbox = NewSandbox(repo);
 
-        var exit = RunPr(repo, repo.RepoDir, Variables(pr, sandbox), out _, out var stderr);
+        var exit = RunPr(repo, repo.RepoDir, PrVariables(pr, sandbox), out _, out var stderr);
 
         Assert.Equal("", stderr);
         Assert.Equal(0, exit);
@@ -243,13 +263,13 @@ public class PrAnalysisTests
     public void A_shallow_pull_request_clone_fails_with_the_fetch_depth_message_and_writes_nothing()
     {
         using var repo = new SyntheticRepo();
-        var pr = BuildPr(repo, advanceMain: true);
+        var pr = BuildPrHistory(repo, advanceMain: true);
         repo.Branch("pr-merge", pr.Merge);
         var clone = repo.CloneShallow("shallow", depth: 1, branch: "pr-merge");
         var sandbox = NewSandbox(repo);
         var before = RepoSnapshot.Take(repo.Root, repo.OutDir, [clone]);
 
-        var exit = RunPr(repo, clone, Variables(pr, sandbox), out var stdout, out var stderr);
+        var exit = RunPr(repo, clone, PrVariables(pr, sandbox), out var stdout, out var stderr);
 
         Assert.Equal(1, exit);
         Assert.Equal("vdiff: " + GitObjectReader.ShallowCloneMessage + "\n", stderr);
@@ -263,9 +283,9 @@ public class PrAnalysisTests
     public void A_build_source_version_that_is_not_the_merge_commit_and_no_origin_ref_fail_with_the_no_target_tip_message()
     {
         using var repo = new SyntheticRepo();
-        var pr = BuildPr(repo, advanceMain: true);
+        var pr = BuildPrHistory(repo, advanceMain: true);
         var sandbox = NewSandbox(repo);
-        var variables = Variables(pr, sandbox);
+        var variables = PrVariables(pr, sandbox);
         variables[PrContext.SourceVersionVariable] = pr.Source;
 
         var exit = RunPr(repo, repo.RepoDir, variables, out _, out var stderr);
@@ -280,7 +300,7 @@ public class PrAnalysisTests
     public void Without_the_pull_request_variables_a_hand_queued_run_exits_one_before_any_git_call()
     {
         using var repo = new SyntheticRepo();
-        _ = BuildPr(repo, advanceMain: true);
+        _ = BuildPrHistory(repo, advanceMain: true);
         var before = RepoSnapshot.Take(repo.Root, repo.OutDir);
 
         var exit = RunPr(repo, repo.RepoDir, new Dictionary<string, string>(), out var stdout, out var stderr);

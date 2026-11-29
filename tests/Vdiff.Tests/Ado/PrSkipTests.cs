@@ -1,0 +1,132 @@
+using System.Text.Json;
+using Vdiff.Core.Ado;
+using Vdiff.Core.Cli;
+using Vdiff.Core.Model;
+using Vdiff.Core.Output;
+using Vdiff.Tests.Contract;
+using Vdiff.Tests.Support;
+
+namespace Vdiff.Tests.Ado;
+
+/// <summary>
+/// A fork pull request is skipped before any network call and any history operation (R-04, D-14, D-16): exit 0, one
+/// fixed stdout line, an empty stderr, and <c>skip.json</c> as the only file under <c>--out</c>. The variables reach the
+/// CLI through <see cref="CliHooks.GetEnvironmentVariable"/>, and every repository is built by script (D-09).
+/// </summary>
+[Collection("sidecar")]
+[Trait("Category", "Git")]
+public class PrSkipTests
+{
+    readonly SidecarFixture _sidecar;
+
+    public PrSkipTests(SidecarFixture sidecar) => _sidecar = sidecar;
+
+    static int Run(string repoPath, string outDir, CliHooks hooks, out string stdout, out string stderr)
+    {
+        using var outWriter = new StringWriter();
+        using var errWriter = new StringWriter();
+        var exit = CliApp.Run(["--pr", "--repo", repoPath, "--out", outDir], outWriter, errWriter, hooks);
+        stdout = outWriter.ToString();
+        stderr = errWriter.ToString();
+        return exit;
+    }
+
+    static string[] OutEntries(SyntheticRepo repo) =>
+        [.. Directory.GetFileSystemEntries(repo.OutDir).Select(p => Path.GetFileName(p)!)];
+
+    static void AssertSkipFile(SyntheticRepo repo, string reason)
+    {
+        Assert.Equal([SkipFile.FileName], OutEntries(repo));
+        var text = File.ReadAllText(Path.Combine(repo.OutDir, SkipFile.FileName));
+        Assert.Empty(SchemaSupport.Errors(SchemaSupport.SkipSchemaFile, text));
+        using var document = JsonDocument.Parse(text);
+        Assert.Equal(reason, document.RootElement.GetProperty("reason").GetString());
+        Assert.Equal(SkipFile.SchemaName, document.RootElement.GetProperty("schema").GetString());
+    }
+
+    [Theory]
+    [InlineData("True")]
+    [InlineData("true")]
+    [InlineData("TRUE")]
+    public void A_fork_pull_request_exits_zero_with_skip_json_only(string isFork)
+    {
+        using var repo = new SyntheticRepo();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+        variables[PrContext.IsForkVariable] = isFork;
+        var before = RepoSnapshot.Take(repo.Root, repo.OutDir);
+
+        var exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables), out var stdout, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(CliApp.SkipLine(SkipReasons.Fork), stdout);
+        AssertSkipFile(repo, SkipReasons.Fork);
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox));
+        Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
+    }
+
+    [Fact]
+    public void The_skip_line_is_fixed_text_for_each_reason()
+    {
+        Assert.Equal("vdiff: skipped: the pull request is from a fork; wrote skip.json and posted nothing\n", CliApp.SkipLine(SkipReasons.Fork));
+        Assert.Equal("vdiff: skipped: the pull request is a draft; wrote skip.json and posted nothing\n", CliApp.SkipLine(SkipReasons.Draft));
+    }
+
+    [Fact]
+    public void A_fork_pull_request_on_a_depth_one_checkout_is_still_skipped_before_any_history_operation()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        repo.Branch("pr-merge", pr.Merge);
+        var clone = repo.CloneShallow("shallow", depth: 1, branch: "pr-merge");
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+        variables[PrContext.IsForkVariable] = "True";
+
+        var exit = Run(clone, repo.OutDir, PrAnalysisTests.PrHooks(variables), out var stdout, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(CliApp.SkipLine(SkipReasons.Fork), stdout);
+        AssertSkipFile(repo, SkipReasons.Fork);
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox));
+    }
+
+    [Fact]
+    public void A_pull_request_that_is_not_from_a_fork_runs_the_analysis_and_writes_no_skip_file()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+        variables[PrContext.IsForkVariable] = "False";
+
+        var exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables), out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(OutputWriter.FileNames.Order(StringComparer.Ordinal), OutEntries(repo).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(SkipFile.FileName, OutEntries(repo));
+    }
+
+    [Fact]
+    public void A_fork_skip_into_an_out_directory_inside_the_repository_is_still_refused_and_writes_nothing()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+        variables[PrContext.IsForkVariable] = "True";
+        var inside = Path.Combine(repo.RepoDir, "skip-out");
+
+        var exit = Run(repo.RepoDir, inside, PrAnalysisTests.PrHooks(variables), out var stdout, out var stderr);
+
+        Assert.Equal(1, exit);
+        Assert.Equal("vdiff: --out must not lie inside the analysed repository\n", stderr);
+        Assert.Equal("", stdout);
+        Assert.False(Directory.Exists(inside));
+        Assert.Empty(OutEntries(repo));
+    }
+}

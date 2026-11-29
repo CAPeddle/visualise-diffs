@@ -23,14 +23,7 @@ public sealed class PrContextTests : IDisposable
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);
 
-    Dictionary<string, string> Valid() => new()
-    {
-        [PrContext.PullRequestIdVariable] = "7",
-        [PrContext.SourceCommitIdVariable] = Source,
-        [PrContext.TargetBranchVariable] = "refs/heads/main",
-        [PrContext.SourceVersionVariable] = Merge,
-        [PrContext.AgentTempDirectoryVariable] = _temp,
-    };
+    Dictionary<string, string> Valid() => PrAnalysisTests.PrVariables(Source, Merge, _temp);
 
     static PrContext Read(Dictionary<string, string> variables) =>
         PrContext.FromEnvironment(name => variables.TryGetValue(name, out var value) ? value : null);
@@ -42,6 +35,11 @@ public sealed class PrContextTests : IDisposable
         foreach (var value in new[] { "", "abc", "0", "-1", "1234567890", "+7", " 7", "٧" })
         {
             data.Add(PrContext.PullRequestIdVariable, "System.PullRequest.PullRequestId", value);
+        }
+
+        foreach (var value in new[] { "", "yes", "1", "0", "False ", " True", "true\n", "Fals" })
+        {
+            data.Add(PrContext.IsForkVariable, "System.PullRequest.IsFork", value);
         }
 
         foreach (var value in new[] { "", "main", "abc12", "--upload-pack=x", Source + "0000000000000000000000000000000000000000000000000000000000" })
@@ -77,7 +75,7 @@ public sealed class PrContextTests : IDisposable
     {
         var context = Read(Valid());
 
-        Assert.Equal(new PrContext(7, Source, "refs/heads/main", Merge, _temp), context);
+        Assert.Equal(new PrContext(7, false, Source, "refs/heads/main", Merge, _temp), context);
         Assert.Equal("main", context.TargetBranchName);
     }
 
@@ -124,6 +122,7 @@ public sealed class PrContextTests : IDisposable
 
     [Theory]
     [InlineData(PrContext.PullRequestIdVariable)]
+    [InlineData(PrContext.IsForkVariable)]
     [InlineData(PrContext.SourceCommitIdVariable)]
     [InlineData(PrContext.TargetBranchVariable)]
     [InlineData(PrContext.SourceVersionVariable)]
@@ -174,6 +173,21 @@ public sealed class PrContextTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("True", true)]
+    [InlineData("true", true)]
+    [InlineData("TRUE", true)]
+    [InlineData("False", false)]
+    [InlineData("false", false)]
+    [InlineData("FALSE", false)]
+    public void IsFork_is_true_or_false_in_any_letter_case(string value, bool expected)
+    {
+        var variables = Valid();
+        variables[PrContext.IsForkVariable] = value;
+
+        Assert.Equal(expected, Read(variables).IsFork);
+    }
+
     [Fact]
     public void The_largest_nine_digit_pull_request_id_is_accepted()
     {
@@ -196,6 +210,6 @@ public sealed class PrContextTests : IDisposable
         });
 
         Assert.DoesNotContain(requested, name => name.Contains("TOKEN", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(5, requested.Distinct().Count());
+        Assert.Equal(6, requested.Distinct().Count());
     }
 }

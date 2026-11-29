@@ -91,6 +91,14 @@ public static class OutputWriter
     }
 
     /// <summary>
+    /// Writes <see cref="SkipFile.FileName"/> into <paramref name="held"/> through the same temporary-name-plus-move
+    /// write as the run outputs, and nothing else (D-16). A skip is not one of <see cref="FileNames"/>: the six run
+    /// outputs are never written beside it.
+    /// </summary>
+    internal static void WriteSkip(HeldDirectory held, SkipFile skip) =>
+        WriteText(held.Path, SkipFile.FileName, Serialize(skip));
+
+    /// <summary>
     /// Writes one file to a random temporary name created with <see cref="FileMode.CreateNew"/>
     /// in <paramref name="outDir"/>, then moves it onto the final name with overwrite. The move
     /// replaces the directory entry instead of writing through it, so a hard link or file
