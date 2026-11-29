@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Vdiff.Core.Cli;
+using Vdiff.Core.Diff;
 using Vdiff.Core.Extraction;
 using Vdiff.Core.Git;
 using Vdiff.Core.Model;
@@ -114,6 +115,9 @@ public class UnreadableSideTests
         AssertNothingAddedOrRemovedFrom(diff, "Shape");
         Assert.Equal("Alpha", Assert.Single(diff.Types).Fqn);
         Assert.DoesNotContain(baseModel.Types, t => t.Fqn == "Shape");
+        // The fixed D-11 warning reaches both reports.
+        Assert.Single(diff.Warnings, ModelDiffer.ExcludedFilesWarning);
+        Assert.Contains(ModelDiffer.ExcludedFilesWarning, File.ReadAllText(Path.Combine(repo.OutDir, "report.html")));
     }
 
     [Fact]

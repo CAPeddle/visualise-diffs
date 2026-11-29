@@ -84,6 +84,12 @@ public static class ModelDiffer
         AddWarnings(warnings, "base", baseModel);
         AddWarnings(warnings, "head", headModel);
 
+        // Once, whatever the number of excluded files; the per-side counts above already report how many.
+        if (baseModel.Unmodelled.Concat(headModel.Unmodelled).Any(u => ExclusionReasons.IsSideCoded(u.Reason)))
+        {
+            warnings.Add(ExcludedFilesWarning);
+        }
+
         return Canonical.Canonicalise(new DiffFile(DiffFile.SchemaName, summary, warnings, [], changed, []));
     }
 
