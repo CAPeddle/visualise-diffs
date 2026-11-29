@@ -9,8 +9,11 @@ namespace Vdiff.Core.Pipeline;
 /// <summary>
 /// The outputs of one run. <paramref name="Changes"/> carries the change list, git's rename pairs and the
 /// whitespace-blind hunks as internal records for Phase 5; no output file or schema reads them (D-18).
+/// <paramref name="BaseExport"/> and <paramref name="HeadExport"/> are what each side's export wrote and
+/// skipped; the command line counts the skips outside the analysed scope from them.
 /// </summary>
-public sealed record PipelineResult(ModelFile Base, ModelFile Head, DiffFile Diff, RunMeta Meta, ChangeSet Changes);
+public sealed record PipelineResult(
+    ModelFile Base, ModelFile Head, DiffFile Diff, RunMeta Meta, ChangeSet Changes, ExportResult BaseExport, ExportResult HeadExport);
 
 /// <summary>
 /// The tracer pipeline (D-10): both trees are listed and exported into the given tree roots, the
@@ -45,8 +48,20 @@ public static class TracerPipeline
 
         var changes = reader.ListChanges(baseId, headId, renameLimit);
 
-        var baseExport = exporter.Export(baseListing, roots.BaseRoot, ExportLimits.Default);
-        var headExport = exporter.Export(headListing, roots.HeadRoot, ExportLimits.Default);
+        // Every changed path, in every scope (D-20), is exported before any unchanged file when a size or
+        // count limit bites (D-08); a rename contributes both of its paths.
+        var priorityPaths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in changes.Entries)
+        {
+            priorityPaths.Add(entry.Path);
+            if (entry.OldPath is not null)
+            {
+                priorityPaths.Add(entry.OldPath);
+            }
+        }
+
+        var baseExport = exporter.Export(baseListing, roots.BaseRoot, ExportLimits.Default, priorityPaths);
+        var headExport = exporter.Export(headListing, roots.HeadRoot, ExportLimits.Default, priorityPaths);
 
         // Only changed, in-scope C++ files are extracted, each side from its own exported tree (D-10).
         // A side is read only when it is a regular file in scope, at its own path: a rename's base side at the
@@ -84,7 +99,7 @@ public static class TracerPipeline
                 ]),
             ]);
 
-        return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta, changes);
+        return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta, changes, baseExport, headExport);
     }
 
     static bool IsModeOnlyChange(ChangeEntry entry) =>

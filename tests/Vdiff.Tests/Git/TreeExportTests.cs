@@ -165,7 +165,7 @@ public class TreeExportTests
         var exporter = new TreeExporter(repo.RepoDir);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Empty(result.Skipped);
         Assert.Equal(lf, File.ReadAllBytes(Path.Combine(root, "include", "lf.h")));
@@ -191,7 +191,7 @@ public class TreeExportTests
         var exporter = new TreeExporter(repo.RepoDir);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Equal(
             [new ExportSkip("link.h", ExportReasons.Symlink), new ExportSkip("vendor/lib", ExportReasons.Submodule)],
@@ -216,7 +216,7 @@ public class TreeExportTests
         DeleteLooseObject(repo, bigBlob);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = exporter.Export(listing, root, new ExportLimits(MaxFileBytes: 50));
+        var result = exporter.Export(listing, root, new ExportLimits(MaxFileBytes: 50), TreeExporter.NoPriorityPaths);
 
         Assert.Equal([new ExportSkip("include/big.h", ExportReasons.TooLarge)], result.Skipped);
         Assert.Equal(["include/small.h"], result.Written.Keys);
@@ -236,13 +236,149 @@ public class TreeExportTests
         var listing = new TreeListing(
             Oid('a'), hostile.Select(p => new TreeEntry(p, "100644", "blob", blob, 8, true)).ToList());
 
-        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default);
+        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Empty(result.Written);
         Assert.Equal(hostile.Order(StringComparer.Ordinal), result.Skipped.Select(s => s.Path));
         Assert.All(result.Skipped, s => Assert.Equal(ExportReasons.PathUnsafe, s.Reason));
         Assert.Equal([root], Directory.GetFileSystemEntries(parent));
         Assert.Empty(Directory.GetFileSystemEntries(root));
+    }
+
+    const string HeaderText = "struct Ok {\n    int id;\n};\n";
+
+    /// <summary>
+    /// A commit whose tree holds names git's own checks refuse: blobs <c>ok.h</c>, <c>Upper.h</c>,
+    /// <c>upper.h</c>, <c>.git</c> and <c>git~1</c>, and a subtree named <c>..</c> holding <c>x.h</c>.
+    /// </summary>
+    static string HostileCommit(SyntheticRepo repo, params string[] parents)
+    {
+        var blob = repo.WriteBlob(HeaderText);
+        var inner = repo.WriteTree($"100644 blob {blob}\tx.h");
+        var root = repo.WriteTree(
+            $"100644 blob {blob}\tok.h\n100644 blob {blob}\tUpper.h\n100644 blob {blob}\tupper.h\n"
+            + $"100644 blob {blob}\t.git\n100644 blob {blob}\tgit~1\n040000 tree {inner}\t..");
+        return repo.CommitTree(root, "hostile", parents);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Export_of_a_hostile_tree_writes_only_the_safe_names_and_leaves_the_parent_untouched(bool isWindows)
+    {
+        using var repo = new SyntheticRepo();
+        var commit = HostileCommit(repo);
+        var parent = Path.Combine(repo.Root, "sandbox");
+        var root = Path.Combine(parent, "export");
+        Directory.CreateDirectory(root);
+        var exporter = new TreeExporter(repo.RepoDir);
+
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths, isWindows: isWindows);
+
+        Assert.Equal(["Upper.h", "ok.h"], result.Written.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(
+            [
+                new ExportSkip("../x.h", ExportReasons.PathUnsafe),
+                new ExportSkip(".git", ExportReasons.PathUnsafe),
+                new ExportSkip("git~1", ExportReasons.PathUnsafe),
+                new ExportSkip("upper.h", ExportReasons.CaseCollision),
+            ],
+            result.Skipped);
+        Assert.Equal([root], Directory.GetFileSystemEntries(parent));
+        Assert.Equal(
+            ["Upper.h", "ok.h"],
+            Directory.GetFileSystemEntries(root).Select(p => Path.GetFileName(p)!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_file_and_a_directory_that_differ_only_in_case_collide_and_the_first_in_ordinal_order_is_written()
+    {
+        using var repo = new SyntheticRepo();
+        var blob = repo.WriteBlob(HeaderText);
+        var inner = repo.WriteTree($"100644 blob {blob}\tb.h");
+        var tree = repo.WriteTree($"100644 blob {blob}\ta\n040000 tree {inner}\tA");
+        var commit = repo.CommitTree(tree, "file and directory");
+        var root = Path.Combine(repo.Root, "export");
+        var exporter = new TreeExporter(repo.RepoDir);
+
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
+
+        Assert.Equal(["A/b.h"], result.Written.Keys);
+        Assert.Equal([new ExportSkip("a", ExportReasons.CaseCollision)], result.Skipped);
+        Assert.True(File.Exists(Path.Combine(root, "A", "b.h")));
+    }
+
+    [Fact]
+    public void Two_spellings_of_one_accented_name_collide_where_the_runtime_normalises_and_never_overwrite_each_other()
+    {
+        using var repo = new SyntheticRepo();
+        var blob = repo.WriteBlob(HeaderText);
+        const string composed = "é.h";
+        const string decomposed = "é.h";
+        var tree = repo.WriteTree($"100644 blob {blob}\t{composed}\n100644 blob {blob}\t{decomposed}");
+        var commit = repo.CommitTree(tree, "two spellings");
+        var root = Path.Combine(repo.Root, "export");
+        var exporter = new TreeExporter(repo.RepoDir);
+
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
+
+        if (TreeExporter.CanNormalise)
+        {
+            // 'e' sorts before U+00E9 in ordinal order, so the decomposed spelling is the one written.
+            Assert.Equal([decomposed], result.Written.Keys);
+            Assert.Equal([new ExportSkip(composed, ExportReasons.CaseCollision)], result.Skipped);
+        }
+        else
+        {
+            // InvariantGlobalization (a Phase 1 decision, C22) turns string.Normalize into a no-op for
+            // non-ASCII text, so the two spellings stay two paths here; CreateNew still never overwrites.
+            Assert.Equal(2, result.Written.Count);
+            Assert.Empty(result.Skipped);
+        }
+    }
+
+    [Fact]
+    public void Case_folding_of_non_ascii_names_works_without_normalisation_support()
+    {
+        using var repo = new SyntheticRepo();
+        var blob = repo.WriteBlob(HeaderText);
+        var tree = repo.WriteTree($"100644 blob {blob}\tÉ.h\n100644 blob {blob}\té.h");
+        var commit = repo.CommitTree(tree, "two cases");
+        var exporter = new TreeExporter(repo.RepoDir);
+
+        var result = exporter.Export(exporter.List(commit), Path.Combine(repo.Root, "export"), ExportLimits.Default, TreeExporter.NoPriorityPaths);
+
+        Assert.Equal(["É.h"], result.Written.Keys);
+        Assert.Equal([new ExportSkip("é.h", ExportReasons.CaseCollision)], result.Skipped);
+    }
+
+    [Fact]
+    public void A_run_whose_head_is_a_hostile_tree_exits_0_and_writes_nothing_outside_or_under_dot_git()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("ok.h", "struct Old {\n    int id;\n};\n");
+        var baseId = repo.Commit("base");
+        var headId = HostileCommit(repo, baseId);
+        var sandbox = NewSandbox(repo);
+        var before = RepoSnapshot.Take(repo.Root, repo.OutDir);
+        List<string> names = [];
+        var hooks = new CliHooks(
+            TreesParent: sandbox,
+            AfterPipeline: () =>
+            {
+                names = [.. Directory.EnumerateFileSystemEntries(sandbox, "*", SearchOption.AllDirectories)
+                    .Select(p => Path.GetFileName(p)!)];
+            });
+
+        var exit = RunCli(Args(repo, baseId, headId), hooks, out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Contains("ok.h", names);
+        Assert.DoesNotContain(names, n => n.Equals(".git", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(names, n => n.Equals("hooks", StringComparison.OrdinalIgnoreCase));
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox));
+        Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
     }
 
     [Fact]
@@ -254,7 +390,7 @@ public class TreeExportTests
         var listing = new TreeListing(Oid('a'), [new TreeEntry("bad�.h", "100644", "blob", blob, 8, false)]);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default);
+        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Equal([new ExportSkip("bad�.h", ExportReasons.NonUtf8Path)], result.Skipped);
         Assert.Empty(result.Written);
@@ -276,7 +412,7 @@ public class TreeExportTests
                 new TreeEntry("taken.h", "100644", "blob", blob, 9, true),
             ]);
 
-        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default);
+        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Equal(
             [new ExportSkip("odd", ExportReasons.NotABlob), new ExportSkip("taken.h", ExportReasons.PathInvalidOnOs)],
@@ -302,7 +438,7 @@ public class TreeExportTests
         var exporter = new TreeExporter(repo.RepoDir);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, maxEntries, maxBytes);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths, maxChunkEntries: maxEntries, maxChunkBytes: maxBytes);
 
         Assert.Empty(result.Skipped);
         Assert.Equal(5, result.Written.Count);
@@ -323,7 +459,7 @@ public class TreeExportTests
         var listing = exporter.List(commit);
         DeleteLooseObject(repo, listing.Entries.Single().Oid);
 
-        var e = Assert.Throws<VdiffException>(() => exporter.Export(listing, Path.Combine(repo.Root, "export"), ExportLimits.Default));
+        var e = Assert.Throws<VdiffException>(() => exporter.Export(listing, Path.Combine(repo.Root, "export"), ExportLimits.Default, TreeExporter.NoPriorityPaths));
 
         Assert.Equal(TreeExporter.IncompleteCloneMessage, e.Message);
     }
@@ -338,7 +474,7 @@ public class TreeExportTests
         var listing = new TreeListing(Oid('a'), [new TreeEntry("a.h", "100644", "blob", oid, 1, true)]);
 
         Assert.Throws<VdiffException>(() =>
-            new TreeExporter(repo.RepoDir).Export(listing, Path.Combine(repo.Root, "export"), ExportLimits.Default));
+            new TreeExporter(repo.RepoDir).Export(listing, Path.Combine(repo.Root, "export"), ExportLimits.Default, TreeExporter.NoPriorityPaths));
     }
 
     [Fact]
@@ -351,7 +487,7 @@ public class TreeExportTests
         Directory.CreateDirectory(root);
 
         var listing = exporter.List(commit);
-        var result = exporter.Export(listing, root, ExportLimits.Default);
+        var result = exporter.Export(listing, root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Empty(listing.Entries);
         Assert.Empty(result.Written);
@@ -437,6 +573,52 @@ public class TreeExportTests
         Assert.DoesNotContain("exported trees", stdout);
         Assert.Empty(Directory.GetFileSystemEntries(sandbox));
         Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
+    }
+
+    [Fact]
+    public void An_out_of_scope_symlink_is_counted_on_one_stdout_line_after_the_success_line()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("include/a.h", "struct A {\n    int id;\n};\n");
+        var baseId = repo.Commit("base");
+        repo.Write("include/b.h", "struct B {\n    int id;\n};\n");
+        repo.AddCacheInfo("120000", repo.WriteBlob("include/a.h"), "docs/link.md");
+        var headId = repo.Commit("head");
+        var sandbox = NewSandbox(repo);
+
+        var exit = RunCli(Args(repo, baseId, headId), new CliHooks(TreesParent: sandbox), out var stdout, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        const string line = "vdiff: 1 file(s) outside the analysed scope were not exported (base 0, head 1)\n";
+        Assert.Equal(line, CliApp.OutsideScopeLine(0, 1));
+        Assert.EndsWith(line, stdout);
+        Assert.StartsWith("vdiff: wrote ", stdout);
+        Assert.Equal(1, stdout.Split("outside the analysed scope").Length - 1);
+    }
+
+    [Fact]
+    public void A_run_with_no_out_of_scope_skip_prints_no_count_line()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("include/a.h", "struct A {\n    int id;\n};\n");
+        var baseId = repo.Commit("base");
+        repo.Write("include/a.h", "struct A {\n    long id;\n};\n");
+        var headId = repo.Commit("head");
+
+        var exit = RunCli(Args(repo, baseId, headId), new CliHooks(TreesParent: NewSandbox(repo)), out var stdout, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain("outside the analysed scope", stdout);
+    }
+
+    [Fact]
+    public void The_count_line_names_both_sides_and_formats_with_the_invariant_culture()
+    {
+        Assert.Equal(
+            "vdiff: 1234567 file(s) outside the analysed scope were not exported (base 1000000, head 234567)\n",
+            CliApp.OutsideScopeLine(1_000_000, 234_567));
     }
 
     [Fact]

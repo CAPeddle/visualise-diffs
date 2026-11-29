@@ -13,9 +13,19 @@ public sealed record TreeListing(string CommitOid, IReadOnlyList<TreeEntry> Entr
 /// <summary>The directories the base and head trees are exported into.</summary>
 public sealed record TreeRoots(string BaseRoot, string HeadRoot);
 
-/// <summary>The limits of one export. The per-file limit is the only one in this plan; later plans widen the record.</summary>
-public sealed record ExportLimits(long MaxFileBytes)
+/// <summary>
+/// The limits of one export, per side: bytes per file, bytes in total and number of files ([ASSUMED A6],
+/// reversible in this one record). The total and count default so a one-argument construction still means
+/// "only the per-file limit".
+/// </summary>
+public sealed record ExportLimits(
+    long MaxFileBytes,
+    long MaxTotalBytes = ExportLimits.DefaultTotalBytesPerSide,
+    int MaxFiles = ExportLimits.DefaultFilesPerSide)
 {
+    public const long DefaultTotalBytesPerSide = 1L << 30;
+    public const int DefaultFilesPerSide = 200_000;
+
     public static ExportLimits Default { get; } = new(4L * 1024 * 1024);
 }
 
@@ -54,7 +64,12 @@ public static class ExportReasons
     public const string PathUnsafe = "path-unsafe";
     public const string PathInvalidOnOs = "path-invalid-on-os";
     public const string NonUtf8Path = "non-utf8-path";
+    public const string CaseCollision = "case-collision";
+    public const string TotalTooLarge = "total-too-large";
 }
+
+/// <summary>What <c>TreeExporter.Plan</c> decided: the entries to write, in write order, and the skips in ordinal path order.</summary>
+public sealed record ExportPlan(IReadOnlyList<TreeEntry> ToWrite, IReadOnlyList<ExportSkip> Skipped);
 
 /// <summary>
 /// Lists a commit's whole tree and writes every acceptable blob under a directory (D-01, D-03, D-04).
@@ -179,35 +194,151 @@ public sealed class TreeExporter
     }
 
     /// <summary>
-    /// Writes the acceptable blobs of <paramref name="listing"/> under <paramref name="root"/>. An entry
-    /// is judged in this order: path not UTF-8, unsafe path component, symlink, gitlink, not a blob, over
-    /// the per-file limit; all others are read in chunks and written with <see cref="FileMode.CreateNew"/>.
+    /// Decides, from the listing alone, which entries are written and which are skipped and why. No disk
+    /// access. An entry is judged in this order: path not UTF-8, <see cref="PathRules"/>, symlink, gitlink,
+    /// not a blob, over the per-file limit. Of the entries left, a path equal to an earlier one (in ordinal
+    /// path order) ignoring case, or a file whose path is another entry's directory, is a
+    /// <see cref="ExportReasons.CaseCollision"/>, so a collision is decided here and never by the file
+    /// system and can never overwrite (T-03-15). Unicode spellings of one name fold together only where
+    /// <see cref="CanNormalise"/> is true, which it is not under InvariantGlobalization (unmet, see the
+    /// 03-05 SUMMARY). The rest are ordered changed paths first, then
+    /// source and project files, then the rest (ordinal path order within a tier) and taken until the byte
+    /// or file budget would be passed: that entry and every later one are
+    /// <see cref="ExportReasons.TotalTooLarge"/> (D-08). A skipped entry consumes no budget.
+    /// </summary>
+    internal static ExportPlan Plan(
+        TreeListing listing, IReadOnlySet<string> priorityPaths, ExportLimits limits, bool isWindows)
+    {
+        var skipped = new List<ExportSkip>();
+        var judged = new List<TreeEntry>();
+        foreach (var entry in listing.Entries.OrderBy(e => e.Path, StringComparer.Ordinal))
+        {
+            var reason = Judge(entry, limits, isWindows);
+            if (reason is null)
+            {
+                judged.Add(entry);
+            }
+            else
+            {
+                skipped.Add(new ExportSkip(entry.Path, reason));
+            }
+        }
+
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var survivors = new List<TreeEntry>();
+        foreach (var entry in judged)
+        {
+            var key = entry.Path.Normalize(NormalizationForm.FormC);
+            var prefixes = DirectoryPrefixes(key);
+            if (files.Contains(key) || directories.Contains(key) || prefixes.Any(files.Contains))
+            {
+                skipped.Add(new ExportSkip(entry.Path, ExportReasons.CaseCollision));
+                continue;
+            }
+
+            files.Add(key);
+            directories.UnionWith(prefixes);
+            survivors.Add(entry);
+        }
+
+        // Changed paths first, then source and project files, then the rest, each tier in ordinal path
+        // order; the budget flag is sticky, so the same tree and limits always skip the same files (D-08).
+        var toWrite = new List<TreeEntry>();
+        var totalBytes = 0L;
+        var exhausted = false;
+        foreach (var entry in survivors
+            .OrderBy(e => Tier(e.Path, priorityPaths))
+            .ThenBy(e => e.Path, StringComparer.Ordinal))
+        {
+            var size = entry.Size ?? 0;
+            if (exhausted || totalBytes + size > limits.MaxTotalBytes || toWrite.Count >= limits.MaxFiles)
+            {
+                exhausted = true;
+                skipped.Add(new ExportSkip(entry.Path, ExportReasons.TotalTooLarge));
+                continue;
+            }
+
+            totalBytes += size;
+            toWrite.Add(entry);
+        }
+
+        skipped.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
+        return new ExportPlan(toWrite, skipped);
+    }
+
+    /// <summary>The extensions (with the dot, compared ignoring case) of the files Phase 3 treats as source or project files.</summary>
+    public static readonly IReadOnlySet<string> TierOneExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".h", ".hpp", ".hh", ".hxx", ".inl", ".ipp", ".c", ".cc", ".cpp", ".cxx", ".cs",
+        ".csproj", ".vcxproj", ".filters", ".props", ".targets", ".sln", ".slnx", ".yml", ".yaml",
+    };
+
+    const string PackagesConfigName = "packages.config";
+
+    /// <summary>0 for a changed path, 1 for a source or project file, 2 for everything else.</summary>
+    static int Tier(string path, IReadOnlySet<string> priorityPaths)
+    {
+        if (priorityPaths.Contains(path))
+        {
+            return 0;
+        }
+
+        var name = path[(path.LastIndexOf('/') + 1)..];
+        var dot = name.LastIndexOf('.');
+        return string.Equals(name, PackagesConfigName, StringComparison.OrdinalIgnoreCase)
+            || (dot >= 0 && TierOneExtensions.Contains(name[dot..]))
+                ? 1
+                : 2;
+    }
+
+    /// <summary>
+    /// True when <see cref="string.Normalize()"/> composes non-ASCII text. Under InvariantGlobalization (Phase 1
+    /// C22, set in every project here) it does not: the call returns the text unchanged, so two Unicode
+    /// spellings of one name stay distinct keys and only case folding applies to them. File creation uses
+    /// <see cref="FileMode.CreateNew"/>, so nothing is overwritten either way (T-03-15).
+    /// </summary>
+    internal static bool CanNormalise { get; } = "é".Normalize(NormalizationForm.FormC).Length == 1;
+
+    static List<string> DirectoryPrefixes(string path)
+    {
+        var prefixes = new List<string>();
+        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+        {
+            prefixes.Add(path[..slash]);
+        }
+
+        return prefixes;
+    }
+
+    /// <summary>An empty path set for a caller with no changed files (a test, or an export outside a diff).</summary>
+    public static readonly IReadOnlySet<string> NoPriorityPaths = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Writes the acceptable blobs of <paramref name="listing"/> under <paramref name="root"/> as
+    /// <see cref="Plan"/> decides; each is read in chunks and written with <see cref="FileMode.CreateNew"/>.
+    /// <paramref name="priorityPaths"/> (the changed paths) is required so no caller can drop the
+    /// changed-files-first tier by omission. <paramref name="isWindows"/> picks the path rule set and
+    /// defaults to this machine, so a test can drive both on any host.
     /// </summary>
     public ExportResult Export(
         TreeListing listing,
         string root,
         ExportLimits limits,
+        IReadOnlySet<string> priorityPaths,
         int maxChunkEntries = DefaultChunkEntries,
-        long maxChunkBytes = DefaultChunkBytes)
+        long maxChunkBytes = DefaultChunkBytes,
+        bool? isWindows = null)
     {
-        var skipped = new List<ExportSkip>();
-        var accepted = new List<TreeEntry>();
-        foreach (var entry in listing.Entries.OrderBy(e => e.Path, StringComparer.Ordinal))
+        var plan = Plan(listing, priorityPaths, limits, isWindows ?? OperatingSystem.IsWindows());
+        var skipped = new List<ExportSkip>(plan.Skipped);
+        var accepted = plan.ToWrite;
+        foreach (var entry in accepted)
         {
-            var reason = Judge(entry, limits);
-            if (reason is null)
+            GitObjectReader.RequireFullId(entry.Oid);
+            if (entry.Oid.All(c => c == '0'))
             {
-                GitObjectReader.RequireFullId(entry.Oid);
-                if (entry.Oid.All(c => c == '0'))
-                {
-                    throw new VdiffException("an all-zero blob id is never read");
-                }
-
-                accepted.Add(entry);
-            }
-            else
-            {
-                skipped.Add(new ExportSkip(entry.Path, reason));
+                throw new VdiffException("an all-zero blob id is never read");
             }
         }
 
@@ -237,20 +368,17 @@ public sealed class TreeExporter
         return new ExportResult(root, written, skipped);
     }
 
-    static string? Judge(TreeEntry entry, ExportLimits limits)
+    static string? Judge(TreeEntry entry, ExportLimits limits, bool isWindows)
     {
         if (!entry.PathIsUtf8)
         {
             return ExportReasons.NonUtf8Path;
         }
 
-        foreach (var component in entry.Path.Split('/'))
+        var pathReason = PathRules.Check(entry.Path, isWindows);
+        if (pathReason is not null)
         {
-            if (component.Length == 0 || component == "." || component == ".."
-                || string.Equals(component, ".git", StringComparison.OrdinalIgnoreCase))
-            {
-                return ExportReasons.PathUnsafe;
-            }
+            return pathReason;
         }
 
         if (entry.Mode == "120000")
