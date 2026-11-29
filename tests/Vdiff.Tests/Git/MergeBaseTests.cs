@@ -27,7 +27,7 @@ public class MergeBaseTests
         repo.Branch("feature", branchPoint);
         repo.Checkout("feature");
         repo.Write("a.txt", "changed on the pull request\n");
-        var source = repo.Commit("pull request change");
+        var source = repo.Commit("change on the PR branch");
         repo.Checkout("main");
         repo.Write("b.txt", "changed on the target\n");
         var tip = repo.Commit("target moved on");

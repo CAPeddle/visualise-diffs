@@ -47,7 +47,7 @@ public class PrAnalysisTests
         repo.Branch("feature", branchPoint);
         repo.Checkout("feature");
         repo.Write("include/a.h", AlphaV2);
-        var source = repo.Commit("pull request change");
+        var source = repo.Commit("change on the PR branch");
 
         repo.Checkout("main");
         var tip = branchPoint;
@@ -200,7 +200,7 @@ public class PrAnalysisTests
         repo.Branch("feature", root);
         repo.Checkout("feature");
         repo.Write("include/a.h", AlphaV2);
-        var h1 = repo.Commit("pull request change");
+        var h1 = repo.Commit("change on the PR branch");
         repo.Checkout("main");
         repo.Write("include/b.h", BetaV2);
         var t1 = repo.Commit("target change");
