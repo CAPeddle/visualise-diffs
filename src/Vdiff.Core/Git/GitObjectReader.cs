@@ -199,6 +199,83 @@ public sealed partial class GitObjectReader
         };
     }
 
+    // ---- history (PR mode, D-12, D-17) ----
+
+    /// <summary>
+    /// The parents of a full commit id, lowercase, in the commit's own order (first parent first); empty for a
+    /// root commit and for the tip of a shallow clone, whose parents are cut off.
+    /// </summary>
+    public IReadOnlyList<string> ParentsOf(string commitOid)
+    {
+        RequireFullId(commitOid);
+        var result = Run(GitCommand.Build(_repoPath, ["rev-list", "--parents", "-n", "1", "--end-of-options", commitOid]), SmallLimits);
+        if (result.ExitCode != 0)
+        {
+            throw Failure("rev-list --parents", result);
+        }
+
+        var ids = result.StdoutText.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (ids.Length == 0 || !ids.All(IsFullId) || !string.Equals(ids[0], commitOid, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new VdiffException("unexpected output from 'git rev-list --parents'");
+        }
+
+        return [.. ids.Skip(1).Select(id => id.ToLowerInvariant())];
+    }
+
+    /// <summary>
+    /// Every best common ancestor of two full commit ids (<c>merge-base --all</c>), lowercase, in git's order:
+    /// the first is the one plain <c>merge-base</c> prints. Empty when the two share no history (git exits 1);
+    /// any other failure is an error.
+    /// </summary>
+    public IReadOnlyList<string> MergeBases(string commitA, string commitB)
+    {
+        RequireFullId(commitA);
+        RequireFullId(commitB);
+        var result = Run(GitCommand.Build(_repoPath, ["merge-base", "--all", commitA, commitB]), SmallLimits);
+        if (result.ExitCode == 1)
+        {
+            return [];
+        }
+
+        if (result.ExitCode != 0)
+        {
+            throw Failure("merge-base", result);
+        }
+
+        var lines = result.StdoutText.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToArray();
+        if (lines.Length == 0 || !lines.All(IsFullId))
+        {
+            throw new VdiffException("unexpected output from 'git merge-base'");
+        }
+
+        return [.. lines.Select(id => id.ToLowerInvariant())];
+    }
+
+    const string RemoteBranchPrefix = "refs/remotes/origin/";
+
+    /// <summary>
+    /// The full lowercase commit id <c>refs/remotes/origin/&lt;branchName&gt;</c> points at, or null when the clone
+    /// has no such ref. Nothing is fetched. The name comes from a validated pipeline variable; it is checked
+    /// again here because it becomes part of a ref the reader looks up.
+    /// </summary>
+    public string? ResolveRemoteBranch(string branchName)
+    {
+        if (string.IsNullOrEmpty(branchName)
+            || !branchName.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '/' or '-')
+            || branchName[0] is '-' or '/'
+            || branchName.Contains("..", StringComparison.Ordinal))
+        {
+            throw new VdiffException("the target branch name is not a plain branch name");
+        }
+
+        var result = Run(
+            GitCommand.Build(_repoPath, ["rev-parse", "--verify", "--quiet", "--end-of-options", RemoteBranchPrefix + branchName + "^{commit}"]),
+            SmallLimits);
+        var full = result.StdoutText.Trim();
+        return result.ExitCode == 0 && IsFullId(full) ? full.ToLowerInvariant() : null;
+    }
+
     // ---- changes between two commits ----
 
     /// <summary>

@@ -1,0 +1,201 @@
+using Vdiff.Core;
+using Vdiff.Core.Ado;
+
+namespace Vdiff.Tests.Ado;
+
+/// <summary>
+/// Every pull-request variable fails closed (R-01 empty edge, T-03-21, T-03-22): the message names the
+/// variable and never the value. The reader is a dictionary, so nothing here touches the process environment.
+/// </summary>
+[Trait("Category", "Git")]
+public sealed class PrContextTests : IDisposable
+{
+    const string Source = "0123456789abcdef0123456789abcdef01234567";
+    const string Merge = "89abcdef0123456789abcdef0123456789abcdef";
+
+    readonly string _temp;
+
+    public PrContextTests()
+    {
+        _temp = Path.Combine(Path.GetTempPath(), "vdiff-prctx-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_temp);
+    }
+
+    public void Dispose() => Directory.Delete(_temp, recursive: true);
+
+    Dictionary<string, string> Valid() => new()
+    {
+        [PrContext.PullRequestIdVariable] = "7",
+        [PrContext.SourceCommitIdVariable] = Source,
+        [PrContext.TargetBranchVariable] = "refs/heads/main",
+        [PrContext.SourceVersionVariable] = Merge,
+        [PrContext.AgentTempDirectoryVariable] = _temp,
+    };
+
+    static PrContext Read(Dictionary<string, string> variables) =>
+        PrContext.FromEnvironment(name => variables.TryGetValue(name, out var value) ? value : null);
+
+    // environment name, Azure DevOps name, a broken value ("{TEMP}" stands for a path that does not exist)
+    public static TheoryData<string, string, string> Broken()
+    {
+        var data = new TheoryData<string, string, string>();
+        foreach (var value in new[] { "", "abc", "0", "-1", "1234567890", "+7", " 7", "٧" })
+        {
+            data.Add(PrContext.PullRequestIdVariable, "System.PullRequest.PullRequestId", value);
+        }
+
+        foreach (var value in new[] { "", "main", "abc12", "--upload-pack=x", Source + "0000000000000000000000000000000000000000000000000000000000" })
+        {
+            data.Add(PrContext.SourceCommitIdVariable, "System.PullRequest.SourceCommitId", value);
+        }
+
+        foreach (var value in new[] { "", "HEAD" })
+        {
+            data.Add(PrContext.SourceVersionVariable, "Build.SourceVersion", value);
+        }
+
+        foreach (var value in new[]
+        {
+            "", "main", "refs/tags/v1", "refs/heads/", "refs/heads/../x", "refs/heads/-x", "refs/heads/a b", "refs/heads/x;y",
+            "refs/heads/x.lock", "refs/heads/a//b", "refs/heads//x", "refs/heads/x/", "refs/heads/x.",
+            "refs/heads/a..b", "refs/remotes/origin/main",
+        })
+        {
+            data.Add(PrContext.TargetBranchVariable, "System.PullRequest.TargetBranch", value);
+        }
+
+        foreach (var value in new[] { "", "relative/dir", "{TEMP}" })
+        {
+            data.Add(PrContext.AgentTempDirectoryVariable, "Agent.TempDirectory", value);
+        }
+
+        return data;
+    }
+
+    [Fact]
+    public void A_complete_valid_set_parses_into_the_record()
+    {
+        var context = Read(Valid());
+
+        Assert.Equal(new PrContext(7, Source, "refs/heads/main", Merge, _temp), context);
+        Assert.Equal("main", context.TargetBranchName);
+    }
+
+    [Fact]
+    public void With_no_pull_request_variable_at_all_the_message_says_this_is_not_a_pull_request_build()
+    {
+        var error = Assert.Throws<VdiffException>(() => Read([]));
+
+        Assert.Equal(PrContext.NotAPullRequestBuildMessage, error.Message);
+    }
+
+    [Fact]
+    public void The_variables_every_build_has_do_not_make_it_a_pull_request_build()
+    {
+        var variables = new Dictionary<string, string>
+        {
+            [PrContext.SourceVersionVariable] = Merge,
+            [PrContext.AgentTempDirectoryVariable] = _temp,
+            [PrContext.PullRequestIdVariable] = "",
+        };
+
+        var error = Assert.Throws<VdiffException>(() => Read(variables));
+
+        Assert.Equal(PrContext.NotAPullRequestBuildMessage, error.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public void A_missing_or_malformed_variable_fails_closed_naming_the_variable_and_not_the_value(string environmentName, string azureDevOpsName, string value)
+    {
+        var variables = Valid();
+        variables[environmentName] = value == "{TEMP}" ? Path.Combine(_temp, "missing") : value;
+
+        var error = Assert.Throws<VdiffException>(() => Read(variables));
+
+        Assert.Contains(azureDevOpsName, error.Message, StringComparison.Ordinal);
+        Assert.Contains(environmentName, error.Message, StringComparison.Ordinal);
+        Assert.EndsWith("is missing or malformed", error.Message, StringComparison.Ordinal);
+        if (value.Length > 0 && value != "{TEMP}")
+        {
+            Assert.DoesNotContain(value, error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData(PrContext.PullRequestIdVariable)]
+    [InlineData(PrContext.SourceCommitIdVariable)]
+    [InlineData(PrContext.TargetBranchVariable)]
+    [InlineData(PrContext.SourceVersionVariable)]
+    [InlineData(PrContext.AgentTempDirectoryVariable)]
+    public void A_variable_that_is_absent_while_the_others_are_set_fails_closed(string environmentName)
+    {
+        var variables = Valid();
+        variables.Remove(environmentName);
+
+        var error = Assert.Throws<VdiffException>(() => Read(variables));
+
+        Assert.Contains(environmentName, error.Message, StringComparison.Ordinal);
+        Assert.NotEqual(PrContext.NotAPullRequestBuildMessage, error.Message);
+    }
+
+    [Fact]
+    public void Nested_branch_names_and_mixed_case_hexadecimal_commit_ids_are_accepted()
+    {
+        var variables = Valid();
+        variables[PrContext.TargetBranchVariable] = "refs/heads/release/2026.11";
+        variables[PrContext.SourceCommitIdVariable] = "ABCDEF0123456789abcdef0123456789ABCDEF01";
+
+        var context = Read(variables);
+
+        Assert.Equal("refs/heads/release/2026.11", context.TargetBranch);
+        Assert.Equal("release/2026.11", context.TargetBranchName);
+        Assert.Equal("ABCDEF0123456789abcdef0123456789ABCDEF01", context.SourceCommitId);
+    }
+
+    [Fact]
+    public void A_trailing_line_feed_or_a_NUL_character_does_not_slip_past_the_shape_checks()
+    {
+        foreach (var (name, value) in new[]
+        {
+            (PrContext.PullRequestIdVariable, "7\n"),
+            (PrContext.TargetBranchVariable, "refs/heads/x\n"),
+            (PrContext.TargetBranchVariable, "refs/heads/x\0y"),
+            (PrContext.SourceCommitIdVariable, Source + "\n"),
+            (PrContext.AgentTempDirectoryVariable, _temp + "\0"),
+        })
+        {
+            var variables = Valid();
+            variables[name] = value;
+
+            var error = Assert.Throws<VdiffException>(() => Read(variables));
+
+            Assert.Contains(name, error.Message, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_largest_nine_digit_pull_request_id_is_accepted()
+    {
+        var variables = Valid();
+        variables[PrContext.PullRequestIdVariable] = "999999999";
+
+        Assert.Equal(999_999_999, Read(variables).PullRequestId);
+    }
+
+    [Fact]
+    public void The_record_holds_no_secret_and_never_reads_the_access_token()
+    {
+        var requested = new List<string>();
+        var variables = Valid();
+
+        _ = PrContext.FromEnvironment(name =>
+        {
+            requested.Add(name);
+            return variables.TryGetValue(name, out var value) ? value : null;
+        });
+
+        Assert.DoesNotContain(requested, name => name.Contains("TOKEN", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(5, requested.Distinct().Count());
+    }
+}

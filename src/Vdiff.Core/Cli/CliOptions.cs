@@ -5,11 +5,13 @@ namespace Vdiff.Core.Cli;
 
 /// <summary>
 /// The command line of <c>vdiff</c> (D-03): <c>--repo --base --head --out</c> once each,
-/// <c>--blank</c> and <c>--include</c> repeatable, the value-less <c>--keep-trees</c> (once), and
-/// <c>--help</c>. Every other argument is an error, and every value is checked here before anything
-/// touches git or the file system (T-01-01).
+/// <c>--blank</c> and <c>--include</c> repeatable, the value-less <c>--keep-trees</c> and <c>--pr</c> (once
+/// each), and <c>--help</c>. Every other argument is an error, and every value is checked here before
+/// anything touches git or the file system (T-01-01). <c>--pr</c> replaces <c>--base</c> and <c>--head</c>:
+/// the two cannot be combined, and without <c>--pr</c> both stay required (D-13).
 /// </summary>
 /// <param name="KeepTrees">Keep the exported trees after the run and print their path (<c>--keep-trees</c>, D-06).</param>
+/// <param name="Pr">Analyse the Azure Pipelines pull request this build runs for (<c>--pr</c>); <c>Base</c> and <c>Head</c> are empty then.</param>
 public sealed partial record CliOptions(
     string Repo,
     string Base,
@@ -18,10 +20,11 @@ public sealed partial record CliOptions(
     IReadOnlyList<string> Blank,
     IReadOnlyList<string> Include,
     bool Help,
-    bool KeepTrees = false)
+    bool KeepTrees = false,
+    bool Pr = false)
 {
     /// <summary>The flags that take no value.</summary>
-    static readonly HashSet<string> ValuelessFlags = new(StringComparer.Ordinal) { "--keep-trees" };
+    static readonly HashSet<string> ValuelessFlags = new(StringComparer.Ordinal) { "--keep-trees", "--pr" };
 
     public const int MaxBlankNames = 256;
     public const int MaxBlankNameLength = 128;
@@ -29,11 +32,13 @@ public sealed partial record CliOptions(
     public const int MaxGlobLength = 512;
 
     public const string Usage =
-        "usage: vdiff --repo <path> --base <commit> --head <commit> --out <dir> [--blank <MACRO>]... [--include <glob>]... [--keep-trees]\n" +
+        "usage: vdiff --repo <path> (--base <commit> --head <commit> | --pr) --out <dir> [--keep-trees] [--blank <MACRO>]... [--include <glob>]...\n" +
         "\n" +
         "  --repo <path>      the git repository to analyse (read only; nothing is checked out)\n" +
         "  --base <commit>    the base commit, 7 to 64 hexadecimal characters\n" +
         "  --head <commit>    the head commit, 7 to 64 hexadecimal characters\n" +
+        "  --pr               analyse the Azure Pipelines pull request this build runs for, from its System.PullRequest variables\n" +
+        "                     (replaces --base and --head; cannot be combined with them)\n" +
         "  --out <dir>        where the six output files are written; must lie outside the repository\n" +
         "  --blank <MACRO>    blank this export macro name before parsing (repeatable, at most 256)\n" +
         "  --include <glob>   only analyse changed C++ files matching this glob (repeatable, at most 64)\n" +
@@ -54,18 +59,28 @@ public sealed partial record CliOptions(
         var blank = new List<string>();
         var include = new List<string>();
         var keepTrees = false;
+        var pr = false;
         for (var i = 0; i < args.Count; i++)
         {
             var name = args[i];
             if (ValuelessFlags.Contains(name))
             {
                 // Consumes no value, so the next token is read as an argument of its own.
-                if (keepTrees)
+                var already = name == "--pr" ? pr : keepTrees;
+                if (already)
                 {
                     throw new VdiffException($"{name} may be given only once");
                 }
 
-                keepTrees = true;
+                if (name == "--pr")
+                {
+                    pr = true;
+                }
+                else
+                {
+                    keepTrees = true;
+                }
+
                 continue;
             }
 
@@ -98,7 +113,13 @@ public sealed partial record CliOptions(
             }
         }
 
-        foreach (var required in new[] { "--repo", "--base", "--head", "--out" })
+        // D-13: --pr is the only way into PR mode and replaces --base and --head; the pipeline variables never do.
+        if (pr && (single.ContainsKey("--base") || single.ContainsKey("--head")))
+        {
+            throw new VdiffException("--pr cannot be combined with --base or --head");
+        }
+
+        foreach (var required in pr ? new[] { "--repo", "--out" } : ["--repo", "--base", "--head", "--out"])
         {
             if (!single.ContainsKey(required))
             {
@@ -114,8 +135,11 @@ public sealed partial record CliOptions(
             }
         }
 
-        GitObjectReader.ValidateCommitInput(single["--base"]);
-        GitObjectReader.ValidateCommitInput(single["--head"]);
+        if (!pr)
+        {
+            GitObjectReader.ValidateCommitInput(single["--base"]);
+            GitObjectReader.ValidateCommitInput(single["--head"]);
+        }
 
         if (blank.Count > MaxBlankNames)
         {
@@ -143,7 +167,16 @@ public sealed partial record CliOptions(
             }
         }
 
-        return new CliOptions(single["--repo"], single["--base"], single["--head"], single["--out"], blank, include, Help: false, KeepTrees: keepTrees);
+        return new CliOptions(
+            single["--repo"],
+            pr ? "" : single["--base"],
+            pr ? "" : single["--head"],
+            single["--out"],
+            blank,
+            include,
+            Help: false,
+            KeepTrees: keepTrees,
+            Pr: pr);
     }
 
     // Echoes an unknown argument without letting control characters through, and not at full length.
