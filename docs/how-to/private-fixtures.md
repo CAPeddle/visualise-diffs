@@ -29,8 +29,11 @@ A private fixture is a directory named after one of the five shapes. It holds `f
       summary.mmd
 ```
 
-There is no `base/` or `head/` tree. `fixture.yml` names a local clone and two commits, and the CLI reads the
-clone's git objects read-only. Nothing is checked out and nothing is copied. A private fixture that carries a
+There is no `base/` or `head/` tree. `fixture.yml` names a local clone and two commits. The CLI exports both
+commits' trees from the clone's git objects into a temporary directory outside the clone (in the system
+temporary directory), reads them there and deletes them when the run ends, on success or failure. Nothing is
+checked out and the clone is never written. Do not pass `--keep-trees` to a private run unless that temporary
+directory is itself private, because the kept trees hold the target's source. A private fixture that carries a
 `base/` or `head/` directory is refused.
 
 ```yaml
@@ -54,7 +57,10 @@ expected:
 ```
 
 - `shape` equals the directory name.
-- `repo` is an absolute path to an existing local clone. `base` and `head` are full commit ids (40 hex digits).
+- `repo` is an absolute path to an existing local clone. It must be a full clone: a partial clone (one made
+  with `blob:none`) or a shallow clone stops the run with exit 1 and a message naming the fix, because the tool
+  never fetches a missing object. A clone made that way for an earlier private run has to be replaced.
+- `base` and `head` are full commit ids (40 hex digits).
 - `config.include` and `config.blank` are optional and carry the same meaning as the CLI's `--include` and
   `--blank` options.
 - `expected.diff` and `expected.summary` each have a `state` (`pending` or `green`) and a `due` phase number.

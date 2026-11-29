@@ -532,9 +532,11 @@ public class TreeExportTests
             _sidecar.Command, SidecarLimits.Default, budget);
 
         Assert.Equal(["include/a.h", "include/b.h"], result.Head.Files.Select(f => f.Path));
-        Assert.Equal(
-            [new UnmodelledEntry("include/c.h", "total-too-large"), new UnmodelledEntry("include/d.h", "total-too-large")],
-            result.Head.Unmodelled);
+        // The budget left the files out of the head side only; both models list them with the head side's code (D-11).
+        var code = ExclusionReasons.Code(ExclusionReasons.Head, ExportReasons.TotalTooLarge);
+        UnmodelledEntry[] expected = [new("include/c.h", code), new("include/d.h", code)];
+        Assert.Equal(expected, result.Head.Unmodelled);
+        Assert.Equal(expected, result.Base.Unmodelled);
     }
 
     // ---- CLI: the tree directory's lifetime ----

@@ -33,6 +33,13 @@ namespace Vdiff.Core.Diff;
 /// </summary>
 public static class ModelDiffer
 {
+    /// <summary>
+    /// The one fixed warning for a run that excluded files because one side could not be read (D-11). It says
+    /// what the exclusion cannot promise: a type that moved out of an excluded file can still be misjudged.
+    /// </summary>
+    public const string ExcludedFilesWarning =
+        "some files were excluded from both models because one side could not be read; a type moved out of an excluded file can still show as added or removed";
+
     public static DiffFile Diff(ModelFile baseModel, ModelFile headModel)
     {
         var baseTypes = Index(baseModel.Types, TypeKey, Canonical.Types);
@@ -76,6 +83,12 @@ public static class ModelDiffer
         var warnings = new List<string>();
         AddWarnings(warnings, "base", baseModel);
         AddWarnings(warnings, "head", headModel);
+
+        // Once, whatever the number of excluded files; the per-side counts above already report how many.
+        if (baseModel.Unmodelled.Concat(headModel.Unmodelled).Any(u => ExclusionReasons.IsSideCoded(u.Reason)))
+        {
+            warnings.Add(ExcludedFilesWarning);
+        }
 
         return Canonical.Canonicalise(new DiffFile(DiffFile.SchemaName, summary, warnings, [], changed, []));
     }

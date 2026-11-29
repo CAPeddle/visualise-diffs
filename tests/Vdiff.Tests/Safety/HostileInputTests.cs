@@ -408,7 +408,7 @@ public class HostileInputTests
     }
 
     [Fact]
-    public void A_header_over_4_MiB_is_listed_as_unmodelled_too_large()
+    public void A_header_over_4_MiB_on_head_is_excluded_from_both_models()
     {
         using var repo = new SyntheticRepo();
         var (baseId, _) = BuildSmallHistory(repo);
@@ -426,7 +426,10 @@ public class HostileInputTests
 
         AssertRunSucceedsAndStaysInsideOut(repo, baseId, headId, before);
 
-        Assert.Contains(new UnmodelledEntry("include/big.h", "too-large"), ReadModel(repo, "head.model.json").Unmodelled);
+        var expected = new UnmodelledEntry(
+            "include/big.h", ExclusionReasons.Code(ExclusionReasons.Head, ExportReasons.TooLarge));
+        Assert.Contains(expected, ReadModel(repo, "head.model.json").Unmodelled);
+        Assert.Contains(expected, ReadModel(repo, "base.model.json").Unmodelled);
     }
 
     [Fact]
