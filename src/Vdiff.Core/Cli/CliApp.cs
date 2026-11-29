@@ -68,6 +68,16 @@ public static class CliApp
     public const string RenameLimitLine =
         "vdiff: rename detection stopped at its limit of 1000 files; some renamed files are listed as deleted and added\n";
 
+    /// <summary>
+    /// The stdout line that counts the files outside the analysed scope an export left out (symlinks,
+    /// gitlinks, over-large or unsafe names, size-limit skips), in total and per side. Fixed text and
+    /// numbers only, never a path; LF-terminated.
+    /// </summary>
+    internal static string OutsideScopeLine(int baseCount, int headCount) =>
+        string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"vdiff: {baseCount + headCount} file(s) outside the analysed scope were not exported (base {baseCount}, head {headCount})\n");
+
     /// <summary>The most directories <see cref="ProtectedDirectoriesVariable"/> may list.</summary>
     public const int MaxProtectedDirectories = 8;
 
@@ -120,9 +130,10 @@ public static class CliApp
                 p => FindRefusal(p, location, protectedDirectories) is null ? null : TreeRootRefusal);
 
             var command = CppSidecar.Locate();
+            var scope = new ScopeFilter(options.Include);
             var result = TracerPipeline.Run(
                 reader, new TreeExporter(repoPath), baseId, headId, workspace.Roots,
-                new ScopeFilter(options.Include), options.Blank, command, SidecarLimits.Default,
+                scope, options.Blank, command, SidecarLimits.Default,
                 renameLimit: hooks?.RenameLimit ?? GitObjectReader.DefaultRenameLimit);
 
             var mermaid = MermaidWriter.Render(result.Diff);
@@ -143,6 +154,15 @@ public static class CliApp
             if (result.Changes.RenameLimitHit)
             {
                 stdout.Write(RenameLimitLine);
+            }
+
+            // Files outside the analysed scope that were not exported are only counted here; the in-scope
+            // ones are listed in the models' unmodelled lists.
+            var outsideBase = result.BaseExport.Skipped.Count(s => !scope.IsInScope(s.Path));
+            var outsideHead = result.HeadExport.Skipped.Count(s => !scope.IsInScope(s.Path));
+            if (outsideBase + outsideHead > 0)
+            {
+                stdout.Write(OutsideScopeLine(outsideBase, outsideHead));
             }
 
             return 0;

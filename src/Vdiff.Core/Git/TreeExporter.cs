@@ -199,7 +199,10 @@ public sealed class TreeExporter
     /// not a blob, over the per-file limit. Of the entries left, a path equal to an earlier one (in ordinal
     /// path order) ignoring case and Unicode normalisation, or a file whose path is another entry's
     /// directory, is a <see cref="ExportReasons.CaseCollision"/>; so the outcome is the same on every file
-    /// system and a collision can never overwrite (T-03-15).
+    /// system and a collision can never overwrite (T-03-15). The rest are ordered changed paths first, then
+    /// source and project files, then the rest (ordinal path order within a tier) and taken until the byte
+    /// or file budget would be passed: that entry and every later one are
+    /// <see cref="ExportReasons.TotalTooLarge"/> (D-08). A skipped entry consumes no budget.
     /// </summary>
     internal static ExportPlan Plan(
         TreeListing listing, IReadOnlySet<string> priorityPaths, ExportLimits limits, bool isWindows)
@@ -221,7 +224,7 @@ public sealed class TreeExporter
 
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var toWrite = new List<TreeEntry>();
+        var survivors = new List<TreeEntry>();
         foreach (var entry in judged)
         {
             var key = entry.Path.Normalize(NormalizationForm.FormC);
@@ -234,11 +237,57 @@ public sealed class TreeExporter
 
             files.Add(key);
             directories.UnionWith(prefixes);
+            survivors.Add(entry);
+        }
+
+        // Changed paths first, then source and project files, then the rest, each tier in ordinal path
+        // order; the budget flag is sticky, so the same tree and limits always skip the same files (D-08).
+        var toWrite = new List<TreeEntry>();
+        var totalBytes = 0L;
+        var exhausted = false;
+        foreach (var entry in survivors
+            .OrderBy(e => Tier(e.Path, priorityPaths))
+            .ThenBy(e => e.Path, StringComparer.Ordinal))
+        {
+            var size = entry.Size ?? 0;
+            if (exhausted || totalBytes + size > limits.MaxTotalBytes || toWrite.Count >= limits.MaxFiles)
+            {
+                exhausted = true;
+                skipped.Add(new ExportSkip(entry.Path, ExportReasons.TotalTooLarge));
+                continue;
+            }
+
+            totalBytes += size;
             toWrite.Add(entry);
         }
 
         skipped.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
         return new ExportPlan(toWrite, skipped);
+    }
+
+    /// <summary>The extensions (with the dot, compared ignoring case) of the files Phase 3 treats as source or project files.</summary>
+    public static readonly IReadOnlySet<string> TierOneExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ".h", ".hpp", ".hh", ".hxx", ".inl", ".ipp", ".c", ".cc", ".cpp", ".cxx", ".cs",
+        ".csproj", ".vcxproj", ".filters", ".props", ".targets", ".sln", ".slnx", ".yml", ".yaml",
+    };
+
+    const string PackagesConfigName = "packages.config";
+
+    /// <summary>0 for a changed path, 1 for a source or project file, 2 for everything else.</summary>
+    static int Tier(string path, IReadOnlySet<string> priorityPaths)
+    {
+        if (priorityPaths.Contains(path))
+        {
+            return 0;
+        }
+
+        var name = path[(path.LastIndexOf('/') + 1)..];
+        var dot = name.LastIndexOf('.');
+        return string.Equals(name, PackagesConfigName, StringComparison.OrdinalIgnoreCase)
+            || (dot >= 0 && TierOneExtensions.Contains(name[dot..]))
+                ? 1
+                : 2;
     }
 
     /// <summary>
@@ -260,21 +309,26 @@ public sealed class TreeExporter
         return prefixes;
     }
 
+    /// <summary>An empty path set for a caller with no changed files (a test, or an export outside a diff).</summary>
+    public static readonly IReadOnlySet<string> NoPriorityPaths = new HashSet<string>(StringComparer.Ordinal);
+
     /// <summary>
     /// Writes the acceptable blobs of <paramref name="listing"/> under <paramref name="root"/> as
     /// <see cref="Plan"/> decides; each is read in chunks and written with <see cref="FileMode.CreateNew"/>.
-    /// <paramref name="isWindows"/> picks the path rule set and defaults to this machine, so a test can
-    /// drive both on any host.
+    /// <paramref name="priorityPaths"/> (the changed paths) is required so no caller can drop the
+    /// changed-files-first tier by omission. <paramref name="isWindows"/> picks the path rule set and
+    /// defaults to this machine, so a test can drive both on any host.
     /// </summary>
     public ExportResult Export(
         TreeListing listing,
         string root,
         ExportLimits limits,
+        IReadOnlySet<string> priorityPaths,
         int maxChunkEntries = DefaultChunkEntries,
         long maxChunkBytes = DefaultChunkBytes,
         bool? isWindows = null)
     {
-        var plan = Plan(listing, new HashSet<string>(StringComparer.Ordinal), limits, isWindows ?? OperatingSystem.IsWindows());
+        var plan = Plan(listing, priorityPaths, limits, isWindows ?? OperatingSystem.IsWindows());
         var skipped = new List<ExportSkip>(plan.Skipped);
         var accepted = plan.ToWrite;
         foreach (var entry in accepted)

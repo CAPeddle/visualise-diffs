@@ -165,7 +165,7 @@ public class TreeExportTests
         var exporter = new TreeExporter(repo.RepoDir);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Empty(result.Skipped);
         Assert.Equal(lf, File.ReadAllBytes(Path.Combine(root, "include", "lf.h")));
@@ -191,7 +191,7 @@ public class TreeExportTests
         var exporter = new TreeExporter(repo.RepoDir);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Equal(
             [new ExportSkip("link.h", ExportReasons.Symlink), new ExportSkip("vendor/lib", ExportReasons.Submodule)],
@@ -216,7 +216,7 @@ public class TreeExportTests
         DeleteLooseObject(repo, bigBlob);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = exporter.Export(listing, root, new ExportLimits(MaxFileBytes: 50));
+        var result = exporter.Export(listing, root, new ExportLimits(MaxFileBytes: 50), TreeExporter.NoPriorityPaths);
 
         Assert.Equal([new ExportSkip("include/big.h", ExportReasons.TooLarge)], result.Skipped);
         Assert.Equal(["include/small.h"], result.Written.Keys);
@@ -236,7 +236,7 @@ public class TreeExportTests
         var listing = new TreeListing(
             Oid('a'), hostile.Select(p => new TreeEntry(p, "100644", "blob", blob, 8, true)).ToList());
 
-        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default);
+        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Empty(result.Written);
         Assert.Equal(hostile.Order(StringComparer.Ordinal), result.Skipped.Select(s => s.Path));
@@ -273,7 +273,7 @@ public class TreeExportTests
         Directory.CreateDirectory(root);
         var exporter = new TreeExporter(repo.RepoDir);
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, isWindows: isWindows);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths, isWindows: isWindows);
 
         Assert.Equal(["Upper.h", "ok.h"], result.Written.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(
@@ -301,7 +301,7 @@ public class TreeExportTests
         var root = Path.Combine(repo.Root, "export");
         var exporter = new TreeExporter(repo.RepoDir);
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Equal(["A/b.h"], result.Written.Keys);
         Assert.Equal([new ExportSkip("a", ExportReasons.CaseCollision)], result.Skipped);
@@ -320,7 +320,7 @@ public class TreeExportTests
         var root = Path.Combine(repo.Root, "export");
         var exporter = new TreeExporter(repo.RepoDir);
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         if (TreeExporter.CanNormalise)
         {
@@ -346,7 +346,7 @@ public class TreeExportTests
         var commit = repo.CommitTree(tree, "two cases");
         var exporter = new TreeExporter(repo.RepoDir);
 
-        var result = exporter.Export(exporter.List(commit), Path.Combine(repo.Root, "export"), ExportLimits.Default);
+        var result = exporter.Export(exporter.List(commit), Path.Combine(repo.Root, "export"), ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Equal(["É.h"], result.Written.Keys);
         Assert.Equal([new ExportSkip("é.h", ExportReasons.CaseCollision)], result.Skipped);
@@ -390,7 +390,7 @@ public class TreeExportTests
         var listing = new TreeListing(Oid('a'), [new TreeEntry("bad�.h", "100644", "blob", blob, 8, false)]);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default);
+        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Equal([new ExportSkip("bad�.h", ExportReasons.NonUtf8Path)], result.Skipped);
         Assert.Empty(result.Written);
@@ -412,7 +412,7 @@ public class TreeExportTests
                 new TreeEntry("taken.h", "100644", "blob", blob, 9, true),
             ]);
 
-        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default);
+        var result = new TreeExporter(repo.RepoDir).Export(listing, root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Equal(
             [new ExportSkip("odd", ExportReasons.NotABlob), new ExportSkip("taken.h", ExportReasons.PathInvalidOnOs)],
@@ -438,7 +438,7 @@ public class TreeExportTests
         var exporter = new TreeExporter(repo.RepoDir);
         var root = Path.Combine(repo.Root, "export");
 
-        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, maxEntries, maxBytes);
+        var result = exporter.Export(exporter.List(commit), root, ExportLimits.Default, TreeExporter.NoPriorityPaths, maxChunkEntries: maxEntries, maxChunkBytes: maxBytes);
 
         Assert.Empty(result.Skipped);
         Assert.Equal(5, result.Written.Count);
@@ -459,7 +459,7 @@ public class TreeExportTests
         var listing = exporter.List(commit);
         DeleteLooseObject(repo, listing.Entries.Single().Oid);
 
-        var e = Assert.Throws<VdiffException>(() => exporter.Export(listing, Path.Combine(repo.Root, "export"), ExportLimits.Default));
+        var e = Assert.Throws<VdiffException>(() => exporter.Export(listing, Path.Combine(repo.Root, "export"), ExportLimits.Default, TreeExporter.NoPriorityPaths));
 
         Assert.Equal(TreeExporter.IncompleteCloneMessage, e.Message);
     }
@@ -474,7 +474,7 @@ public class TreeExportTests
         var listing = new TreeListing(Oid('a'), [new TreeEntry("a.h", "100644", "blob", oid, 1, true)]);
 
         Assert.Throws<VdiffException>(() =>
-            new TreeExporter(repo.RepoDir).Export(listing, Path.Combine(repo.Root, "export"), ExportLimits.Default));
+            new TreeExporter(repo.RepoDir).Export(listing, Path.Combine(repo.Root, "export"), ExportLimits.Default, TreeExporter.NoPriorityPaths));
     }
 
     [Fact]
@@ -487,7 +487,7 @@ public class TreeExportTests
         Directory.CreateDirectory(root);
 
         var listing = exporter.List(commit);
-        var result = exporter.Export(listing, root, ExportLimits.Default);
+        var result = exporter.Export(listing, root, ExportLimits.Default, TreeExporter.NoPriorityPaths);
 
         Assert.Empty(listing.Entries);
         Assert.Empty(result.Written);
@@ -573,6 +573,52 @@ public class TreeExportTests
         Assert.DoesNotContain("exported trees", stdout);
         Assert.Empty(Directory.GetFileSystemEntries(sandbox));
         Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
+    }
+
+    [Fact]
+    public void An_out_of_scope_symlink_is_counted_on_one_stdout_line_after_the_success_line()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("include/a.h", "struct A {\n    int id;\n};\n");
+        var baseId = repo.Commit("base");
+        repo.Write("include/b.h", "struct B {\n    int id;\n};\n");
+        repo.AddCacheInfo("120000", repo.WriteBlob("include/a.h"), "docs/link.md");
+        var headId = repo.Commit("head");
+        var sandbox = NewSandbox(repo);
+
+        var exit = RunCli(Args(repo, baseId, headId), new CliHooks(TreesParent: sandbox), out var stdout, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        const string line = "vdiff: 1 file(s) outside the analysed scope were not exported (base 0, head 1)\n";
+        Assert.Equal(line, CliApp.OutsideScopeLine(0, 1));
+        Assert.EndsWith(line, stdout);
+        Assert.StartsWith("vdiff: wrote ", stdout);
+        Assert.Equal(1, stdout.Split("outside the analysed scope").Length - 1);
+    }
+
+    [Fact]
+    public void A_run_with_no_out_of_scope_skip_prints_no_count_line()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("include/a.h", "struct A {\n    int id;\n};\n");
+        var baseId = repo.Commit("base");
+        repo.Write("include/a.h", "struct A {\n    long id;\n};\n");
+        var headId = repo.Commit("head");
+
+        var exit = RunCli(Args(repo, baseId, headId), new CliHooks(TreesParent: NewSandbox(repo)), out var stdout, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain("outside the analysed scope", stdout);
+    }
+
+    [Fact]
+    public void The_count_line_names_both_sides_and_formats_with_the_invariant_culture()
+    {
+        Assert.Equal(
+            "vdiff: 1234567 file(s) outside the analysed scope were not exported (base 1000000, head 234567)\n",
+            CliApp.OutsideScopeLine(1_000_000, 234_567));
     }
 
     [Fact]
