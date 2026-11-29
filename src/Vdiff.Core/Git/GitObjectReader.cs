@@ -325,9 +325,9 @@ public sealed partial class GitObjectReader
     /// <summary>
     /// Call B (research Pattern 1): zero-context, whitespace-blind hunks. The whitespace option and the
     /// blank-line option hide re-indenting, CRLF and blank-line-only changes ([ASSUMED A7] for the blank-line
-    /// option); the text, no-textconv and no-ext-diff options stop a <c>-diff</c> attribute, a text conversion
-    /// driver or an external diff from hiding or rewriting a hunk (Pitfall 5); the rename threshold and limit
-    /// are call A's, so the blob pairs of both calls match.
+    /// option); the text option and the two that switch text conversion and external diff off stop a
+    /// <c>-diff</c> attribute, a conversion driver or an external diff from hiding or rewriting a hunk
+    /// (Pitfall 5); the rename threshold and limit are call A's, so the blob pairs of both calls match.
     /// </summary>
     public static IReadOnlyList<string> HunkArguments(string repoPath, string baseOid, string headOid, int renameLimit)
     {
