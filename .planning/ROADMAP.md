@@ -166,7 +166,7 @@ Plans:
   2. The tool lists changed files, finds rename pairs with a similarity score, and maps diff hunks to source spans; unit tests on a scripted repo pass.
   3. A draft PR and a PR from a fork are each skipped: no thread is posted and the run exits 0. This holds for PR-triggered builds that carry the PR variables. A pipeline run queued by hand without them exits 1 here; Phase 9 runs the step only when `Build.Reason` is `PullRequest` (owner decision 2026-11-26).
 **Input from Phase 2 UAT (2026-11-23)**: an offline run of the Phase 1 tracer on three merged PRs of a private target clone showed that reading the base side from git objects fails silently on a partial (`blob:none`) clone: base files come back `object-missing`, and their types then show as `added` instead of `modified`. Product-owner direction: git only establishes what to compare (branch against target branch); extraction runs on the code of the branch and of the target, two checked-out trees, and a compare step highlights the differences. Criterion 1 above already takes this route. A file that cannot be read on one side must never turn its types into `added`. The pipeline checkout must also fetch enough history for the merge-base (Azure DevOps fetches shallow by default).
-**Plans**: 6/9 plans executed in 5 waves (03-02 has a blocking contract-review checkpoint)
+**Plans**: 8/9 plans executed in 5 waves (03-02 has a blocking contract-review checkpoint)
 
 Plans:
 **Wave 1**
@@ -182,8 +182,8 @@ Plans:
 - [x] 03-06-PLAN.md — Wave 3: partial, damaged and shallow clones exit 1 naming `fetchDepth: 0`; nothing fetched
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 03-07-PLAN.md — Wave 4: a file unreadable on one side is excluded from both models with `<side>-<reason>`; D-11 warning; private-fixture recipe updated
-- [ ] 03-08-PLAN.md — Wave 4: `--pr` mode: PR variables fail closed, head = source commit, base = merge-base of the D-17 target tip, several bases recorded
+- [x] 03-07-PLAN.md — Wave 4: a file unreadable on one side is excluded from both models with `<side>-<reason>`; D-11 warning; private-fixture recipe updated
+- [x] 03-08-PLAN.md — Wave 4: `--pr` mode: PR variables fail closed, head = source commit, base = merge-base of the D-17 target tip, several bases recorded
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 03-09-PLAN.md — Wave 5: fork and draft PRs skipped with `skip.json` only; one read-only GET; fail closed; token never leaks
@@ -280,7 +280,7 @@ pending O4. The gates are listed in the Overview.
 |-------|----------------|--------|-----------|
 | 1. Offline Tracer | 18/18 | Complete    | 2026-11-19 |
 | 2. Model Contract and Fixture Harness | 13/13 | Complete    | 2026-11-24 |
-| 3. Git Layer | 6/9 | In Progress | - |
+| 3. Git Layer | 8/9 | In Progress | - |
 | 4. Extractors | 0/TBD | Not started | - |
 | 5. Differ | 0/TBD | Not started | - |
 | 6. Node Selector | 0/TBD | Not started | - |
