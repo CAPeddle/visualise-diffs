@@ -70,6 +70,16 @@ public class PrAnalysisTests
         return sandbox;
     }
 
+    /// <summary>The placeholder collection address of every test: a reserved name that never resolves, so a run that missed the fake handler fails closed instead of reaching a real host.</summary>
+    internal const string CollectionUri = "https://example.invalid/example-org/";
+
+    internal const string ProjectGuid = "11111111-2222-4333-8444-555555555555";
+
+    internal const string RepositoryGuid = "66666666-7777-4888-9999-aaaaaaaaaaaa";
+
+    /// <summary>The fake job token: tests assert that it appears in no output.</summary>
+    internal const string TokenMarker = "vdiff-test-access-token-marker";
+
     /// <summary>
     /// Every variable a non-skipped pull-request run reads, keyed by the <see cref="PrContext"/> constants. The
     /// dictionary is mutable: a test overrides or removes the entry it is about. This is the one place a variable
@@ -84,6 +94,10 @@ public class PrAnalysisTests
         [PrContext.TargetBranchVariable] = targetBranch,
         [PrContext.SourceVersionVariable] = mergeCommit,
         [PrContext.AgentTempDirectoryVariable] = agentTemp,
+        [PrContext.CollectionUriVariable] = CollectionUri,
+        [PrContext.ProjectIdVariable] = ProjectGuid,
+        [PrContext.RepositoryIdVariable] = RepositoryGuid,
+        [PrContext.AccessTokenVariable] = TokenMarker,
     };
 
     internal static Dictionary<string, string> PrVariables(Pr pr, string agentTemp, string targetBranch = "refs/heads/main") =>
@@ -91,12 +105,15 @@ public class PrAnalysisTests
 
     /// <summary>
     /// The hooks of a pull-request run: <paramref name="extra"/> (or none) with the environment reader replaced by
-    /// one over <paramref name="variables"/>, so no variable comes from the process environment.
+    /// one over <paramref name="variables"/>, so no variable comes from the process environment, and the network
+    /// handler replaced by <paramref name="extra"/>'s or, when it has none, by a fake that answers not-draft. A
+    /// test never falls back to <c>AdoPullRequestClient.CreateDefaultHandler</c>.
     /// </summary>
-    internal static CliHooks PrHooks(IReadOnlyDictionary<string, string?> variables, CliHooks? extra = null) =>
+    internal static CliHooks PrHooks(IReadOnlyDictionary<string, string> variables, CliHooks? extra = null) =>
         (extra ?? new CliHooks()) with
         {
             GetEnvironmentVariable = name => variables.TryGetValue(name, out var value) ? value : null,
+            CreateAdoHandler = extra?.CreateAdoHandler ?? (() => FakeAdoHandler.NotDraft()),
         };
 
     static int RunPr(SyntheticRepo repo, string repoPath, IReadOnlyDictionary<string, string> variables, out string stdout, out string stderr, params string[] extra)

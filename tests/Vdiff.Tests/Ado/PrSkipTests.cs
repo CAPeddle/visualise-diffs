@@ -31,10 +31,10 @@ public class PrSkipTests
         return exit;
     }
 
-    static string[] OutEntries(SyntheticRepo repo) =>
+    internal static string[] OutEntries(SyntheticRepo repo) =>
         [.. Directory.GetFileSystemEntries(repo.OutDir).Select(p => Path.GetFileName(p)!)];
 
-    static void AssertSkipFile(SyntheticRepo repo, string reason)
+    internal static void AssertSkipFile(SyntheticRepo repo, string reason)
     {
         Assert.Equal([SkipFile.FileName], OutEntries(repo));
         var text = File.ReadAllText(Path.Combine(repo.OutDir, SkipFile.FileName));

@@ -75,7 +75,9 @@ public sealed class PrContextTests : IDisposable
     {
         var context = Read(Valid());
 
-        Assert.Equal(new PrContext(7, false, Source, "refs/heads/main", Merge, _temp), context);
+        Assert.Equal(
+            new PrContext(7, false, Source, "refs/heads/main", Merge, _temp, PrAnalysisTests.CollectionUri, PrAnalysisTests.ProjectGuid, PrAnalysisTests.RepositoryGuid),
+            context);
         Assert.Equal("main", context.TargetBranchName);
     }
 
@@ -210,6 +212,6 @@ public sealed class PrContextTests : IDisposable
         });
 
         Assert.DoesNotContain(requested, name => name.Contains("TOKEN", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(6, requested.Distinct().Count());
+        Assert.Equal(9, requested.Distinct().Count());
     }
 }

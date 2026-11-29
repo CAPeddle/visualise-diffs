@@ -22,13 +22,15 @@ namespace Vdiff.Core.Cli;
 /// </param>
 /// <param name="TreesParent">The directory the exported trees are created under instead of the system temporary directory.</param>
 /// <param name="RenameLimit">The rename limit passed to git instead of <see cref="GitObjectReader.DefaultRenameLimit"/>, so a small repository can reach the limit.</param>
+/// <param name="CreateAdoHandler">Replaces the network handler of the pull-request lookup in tests (a fake that records requests, never asserts); null in production, which uses <see cref="AdoPullRequestClient.CreateDefaultHandler"/>.</param>
 internal sealed record CliHooks(
     Action? AfterPipeline = null,
     Action? AfterSecondCheck = null,
     Action<string>? AfterHeld = null,
     Func<string, string?>? GetEnvironmentVariable = null,
     string? TreesParent = null,
-    int? RenameLimit = null);
+    int? RenameLimit = null,
+    Func<HttpMessageHandler>? CreateAdoHandler = null);
 
 /// <summary>
 /// The whole tool behind <c>Main</c>: returns 0 on success and 1 on any failure (R27 contract)
@@ -115,6 +117,16 @@ public static class CliApp
             // later step can put its own skips between this validation and the history work.
             var pr = options.Pr ? PrContext.FromEnvironment(getEnvironmentVariable) : null;
 
+            // T-03-29: the job token is read once, here, and removed from the process environment before the first
+            // child process (the git version probe below). ChildEnvironment strips it from every child as a second
+            // barrier. It lives only in this local: never in a record, a message, a file or a request URI.
+            string? token = null;
+            if (pr is not null)
+            {
+                token = getEnvironmentVariable(PrContext.AccessTokenVariable);
+                Environment.SetEnvironmentVariable(PrContext.AccessTokenVariable, null);
+            }
+
             var repoPath = Path.GetFullPath(options.Repo);
             if (!Directory.Exists(repoPath))
             {
@@ -133,6 +145,28 @@ public static class CliApp
             if (pr is { IsFork: true })
             {
                 return Skip(SkipReasons.Fork, outPath, location, protectedDirectories, stdout);
+            }
+
+            // D-14, D-15: one read-only GET says whether a non-fork pull request is a draft. A lookup that cannot
+            // be read exits 1 and never counts as not-draft. A forkSource in the response is a second fork signal.
+            if (pr is not null)
+            {
+                if (string.IsNullOrEmpty(token))
+                {
+                    throw new VdiffException(AdoPullRequestClient.MissingTokenMessage);
+                }
+
+                using var handler = (hooks?.CreateAdoHandler ?? AdoPullRequestClient.CreateDefaultHandler)();
+                var state = new AdoPullRequestClient(handler).GetPullRequest(pr, token);
+                if (state.HasForkSource)
+                {
+                    return Skip(SkipReasons.Fork, outPath, location, protectedDirectories, stdout);
+                }
+
+                if (state.IsDraft)
+                {
+                    return Skip(SkipReasons.Draft, outPath, location, protectedDirectories, stdout);
+                }
             }
 
             string baseId;

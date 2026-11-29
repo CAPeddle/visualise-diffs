@@ -16,13 +16,19 @@ namespace Vdiff.Core.Ado;
 /// <param name="TargetBranch"><c>System.PullRequest.TargetBranch</c>: <c>refs/heads/&lt;name&gt;</c>.</param>
 /// <param name="SourceVersion"><c>Build.SourceVersion</c>: the merge commit the agent checked out; never analysed itself (D-02).</param>
 /// <param name="AgentTempDirectory"><c>Agent.TempDirectory</c>: an existing absolute directory, the parent of the exported trees (D-05).</param>
+/// <param name="CollectionUri"><c>System.CollectionUri</c> (else <c>System.TeamFoundationCollectionUri</c>): an absolute https address ending in a slash, with no user info, query or fragment; the only host the job token is ever sent to (T-03-25).</param>
+/// <param name="ProjectId"><c>System.TeamProjectId</c>: a GUID in <c>D</c> format.</param>
+/// <param name="RepositoryId"><c>Build.Repository.Id</c>: a GUID in <c>D</c> format.</param>
 public sealed partial record PrContext(
     int PullRequestId,
     bool IsFork,
     string SourceCommitId,
     string TargetBranch,
     string SourceVersion,
-    string AgentTempDirectory)
+    string AgentTempDirectory,
+    string CollectionUri,
+    string ProjectId,
+    string RepositoryId)
 {
     /// <summary>The environment name of <c>System.PullRequest.PullRequestId</c>.</summary>
     public const string PullRequestIdVariable = "SYSTEM_PULLREQUEST_PULLREQUESTID";
@@ -41,6 +47,25 @@ public sealed partial record PrContext(
 
     /// <summary>The environment name of <c>Agent.TempDirectory</c>.</summary>
     public const string AgentTempDirectoryVariable = "AGENT_TEMPDIRECTORY";
+
+    /// <summary>The environment name of <c>System.CollectionUri</c>.</summary>
+    public const string CollectionUriVariable = "SYSTEM_COLLECTIONURI";
+
+    /// <summary>The environment name of <c>System.TeamFoundationCollectionUri</c>, used when <see cref="CollectionUriVariable"/> is not set.</summary>
+    public const string TeamFoundationCollectionUriVariable = "SYSTEM_TEAMFOUNDATIONCOLLECTIONURI";
+
+    /// <summary>The environment name of <c>System.TeamProjectId</c>.</summary>
+    public const string ProjectIdVariable = "SYSTEM_TEAMPROJECTID";
+
+    /// <summary>The environment name of <c>Build.Repository.Id</c>.</summary>
+    public const string RepositoryIdVariable = "BUILD_REPOSITORY_ID";
+
+    /// <summary>
+    /// The environment name of <c>System.AccessToken</c>. The token is never a member of this record (the generated
+    /// <c>ToString</c> prints every property) and <see cref="FromEnvironment"/> never reads it: the CLI reads it once,
+    /// outside this type, and removes it from the process environment.
+    /// </summary>
+    public const string AccessTokenVariable = "SYSTEM_ACCESSTOKEN";
 
     /// <summary>The refusal when none of the pull-request variables is set: a manually queued or CI build.</summary>
     public const string NotAPullRequestBuildMessage =
@@ -90,11 +115,54 @@ public sealed partial record PrContext(
             throw Malformed("Agent.TempDirectory", AgentTempDirectoryVariable);
         }
 
-        return new PrContext(pullRequestId, isFork, sourceCommit, target, version, temp);
+        var collectionUri = ReadCollectionUri(getEnvironmentVariable);
+        var projectId = RequireGuid(getEnvironmentVariable(ProjectIdVariable), "System.TeamProjectId", ProjectIdVariable);
+        var repositoryId = RequireGuid(getEnvironmentVariable(RepositoryIdVariable), "Build.Repository.Id", RepositoryIdVariable);
+
+        return new PrContext(pullRequestId, isFork, sourceCommit, target, version, temp, collectionUri, projectId, repositoryId);
     }
 
     /// <summary>The branch name after <c>refs/heads/</c>; the target branch was validated, so the prefix is there.</summary>
     public string TargetBranchName => TargetBranch[BranchPrefix.Length..];
+
+    // The address the job token is sent to: absolute https, plain printable ASCII, no user info, query or fragment,
+    // ending in a slash. SYSTEM_COLLECTIONURI wins; SYSTEM_TEAMFOUNDATIONCOLLECTIONURI is the fallback (T-03-25).
+    static string ReadCollectionUri(Func<string, string?> getEnvironmentVariable)
+    {
+        var primary = getEnvironmentVariable(CollectionUriVariable);
+        var (value, name, environmentName) = string.IsNullOrEmpty(primary)
+            ? (getEnvironmentVariable(TeamFoundationCollectionUriVariable), "System.TeamFoundationCollectionUri", TeamFoundationCollectionUriVariable)
+            : (primary, "System.CollectionUri", CollectionUriVariable);
+        if (string.IsNullOrEmpty(value))
+        {
+            throw Malformed("System.CollectionUri", CollectionUriVariable);
+        }
+
+        if (!value.All(c => c is > ' ' and < '\u007f' and not '\\')
+            || !value.EndsWith('/')
+            || !Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || uri.UserInfo.Length > 0
+            || uri.Query.Length > 0
+            || uri.Fragment.Length > 0
+            || value.Contains('?', StringComparison.Ordinal)
+            || value.Contains('#', StringComparison.Ordinal))
+        {
+            throw Malformed(name, environmentName);
+        }
+
+        return value;
+    }
+
+    static string RequireGuid(string? value, string name, string environmentName)
+    {
+        if (value is null || !Guid.TryParseExact(value, "D", out _))
+        {
+            throw Malformed(name, environmentName);
+        }
+
+        return value;
+    }
 
     // Exactly True or False, any letter case: nothing else (empty, "yes", "1", a trailing space) is guessed at.
     static bool ParseIsFork(string? value)
