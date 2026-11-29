@@ -99,6 +99,22 @@ public class IncompleteCloneTests
     }
 
     [Fact]
+    public void A_tree_zero_partial_clone_with_missing_trees_fails_with_the_full_clone_message_and_fetches_nothing()
+    {
+        using var repo = new SyntheticRepo();
+        var (baseId, headId) = BuildHistory(repo);
+        var clone = repo.CloneBare("treeless.git", filter: "tree:0");
+        var trees = new[] { baseId, headId }.Select(c => repo.Git("rev-parse", c + "^{tree}").Trim()).ToList();
+        var missingBefore = Missing(repo, clone, trees);
+        Assert.Equal(trees, missingBefore);
+
+        AssertRefusedWith(repo, clone, baseId, headId, TreeExporter.IncompleteCloneMessage);
+
+        // Nothing was fetched: the commits' trees are still absent.
+        Assert.Equal(missingBefore, Missing(repo, clone, trees));
+    }
+
+    [Fact]
     public void A_missing_object_for_an_unchanged_out_of_scope_file_fails_the_run_too()
     {
         using var repo = new SyntheticRepo();
