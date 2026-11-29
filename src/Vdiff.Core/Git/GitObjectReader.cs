@@ -62,7 +62,7 @@ public sealed record RepoLocation(string Root, string GitDir, string CommonDir, 
 /// whose exported trees are the only way source reaches the sidecar. Nothing is checked out and
 /// nothing is written to the repository.
 /// </summary>
-public sealed class GitObjectReader
+public sealed partial class GitObjectReader
 {
     /// <summary>The rename limit passed to git (<c>-l</c>): above this many sources or destinations git skips its exhaustive rename pass (A6).</summary>
     public const int DefaultRenameLimit = 1000;
@@ -187,7 +187,18 @@ public sealed class GitObjectReader
         // The warning is English because the child runs with LC_ALL=C; one ordinal substring covers both the
         // "exhaustive" and the "inexact" wording.
         var limitHit = result.StderrTail.Contains(RenameLimitWarning, StringComparison.Ordinal);
-        return ParseDiffTree(result.Stdout) with { RenameLimitHit = limitHit };
+        var changes = ParseDiffTree(result.Stdout) with { RenameLimitHit = limitHit };
+
+        // Call B runs over every changed file, like call A (D-20), with the same 5-minute and 256 MiB bounds. A
+        // breach fails the run through BoundedProcess rather than continuing with hunks missing: Phase 5 would
+        // read a changed member as unchanged. Owner-accepted trade-off (D-24, [ASSUMED] research open question 2).
+        var patch = Run(HunkArguments(_repoPath, baseOid, headOid, renameLimit), limits);
+        if (patch.ExitCode != 0)
+        {
+            throw Failure("diff-tree -p", patch);
+        }
+
+        return changes with { Hunks = ParseHunks(patch.Stdout) };
     }
 
     const string RenameLimitWarning = "rename detection was skipped";
@@ -309,9 +320,136 @@ public sealed class GitObjectReader
         };
     }
 
-    public static IReadOnlyList<string> HunkArguments(string repoPath, string baseOid, string headOid, int renameLimit) => throw new NotImplementedException();
+    // ---- hunks ----
 
-    public static IReadOnlyList<FileHunks> ParseHunks(byte[] raw) => throw new NotImplementedException();
+    /// <summary>
+    /// Call B (research Pattern 1): zero-context, whitespace-blind hunks. The whitespace option and the
+    /// blank-line option hide re-indenting, CRLF and blank-line-only changes ([ASSUMED A7] for the blank-line
+    /// option); the text, no-textconv and no-ext-diff options stop a <c>-diff</c> attribute, a text conversion
+    /// driver or an external diff from hiding or rewriting a hunk (Pitfall 5); the rename threshold and limit
+    /// are call A's, so the blob pairs of both calls match.
+    /// </summary>
+    public static IReadOnlyList<string> HunkArguments(string repoPath, string baseOid, string headOid, int renameLimit)
+    {
+        RequireFullId(baseOid);
+        RequireFullId(headOid);
+        return GitCommand.Build(
+            repoPath,
+            [
+                "diff-tree", "-r", "-p", "-U0", "-w", "--ignore-blank-lines", "--text", "--no-textconv",
+                "--no-ext-diff", "--no-color", "--diff-algorithm=myers", "--full-index",
+                RenameThreshold, RenameLimitArgument(renameLimit), baseOid, headOid,
+            ]);
+    }
+
+    /// <summary>
+    /// Reads the hunks of <c>diff-tree -p -U0 --full-index</c> output line by line without decoding content.
+    /// A block opens at a line starting <c>diff --git </c>; its first <c>index &lt;old&gt;..&lt;new&gt;</c> line
+    /// gives the blob ids (all zeros means absent) and each <c>@@ -</c> line one hunk, a missing count meaning
+    /// 1. No path is ever read from a header (T-03-12): content lines always start with a space, <c>+</c>,
+    /// <c>-</c> or a backslash, so they cannot be mistaken for headers. A block without an index line
+    /// (identical rename, mode-only change) or without a hunk gives nothing. Blocks with the same id pair are
+    /// merged (the same ids mean the same content, so a repeated hunk is kept once); the result is sorted by
+    /// (base id, head id) and each file's hunks by old start.
+    /// </summary>
+    public static IReadOnlyList<FileHunks> ParseHunks(byte[] raw)
+    {
+        var byIds = new Dictionary<(string? Base, string? Head), List<Hunk>>();
+        var inBlock = false;
+        var haveIndex = false;
+        var seenHunk = false;
+        (string? Base, string? Head) ids = default;
+        var position = 0;
+        while (position < raw.Length)
+        {
+            var newline = Array.IndexOf(raw, (byte)'\n', position);
+            var end = newline < 0 ? raw.Length : newline;
+            var line = raw.AsSpan(position, end - position);
+            position = newline < 0 ? raw.Length : newline + 1;
+
+            if (line.StartsWith("diff --git "u8))
+            {
+                inBlock = true;
+                haveIndex = false;
+                seenHunk = false;
+            }
+            else if (inBlock && !haveIndex && !seenHunk && line.StartsWith("index "u8))
+            {
+                ids = ReadIndexLine(line);
+                haveIndex = true;
+            }
+            else if (inBlock && haveIndex && line.StartsWith("@@ -"u8))
+            {
+                seenHunk = true;
+                if (!byIds.TryGetValue(ids, out var hunks))
+                {
+                    hunks = [];
+                    byIds[ids] = hunks;
+                }
+
+                hunks.Add(ReadHunkHeader(line));
+            }
+        }
+
+        return byIds
+            .OrderBy(e => e.Key.Base, StringComparer.Ordinal)
+            .ThenBy(e => e.Key.Head, StringComparer.Ordinal)
+            .Select(e => new FileHunks(
+                e.Key.Base,
+                e.Key.Head,
+                e.Value.Distinct().OrderBy(h => h.OldStart).ThenBy(h => h.NewStart).ToList()))
+            .ToList();
+    }
+
+    static (string? Base, string? Head) ReadIndexLine(ReadOnlySpan<byte> line)
+    {
+        // "index <old>..<new>" with an optional " <mode>" after it; the ids are ASCII hex.
+        var text = Encoding.ASCII.GetString(line["index ".Length..]);
+        var token = text.Split(' ', 2)[0];
+        var parts = token.Split("..", StringSplitOptions.None);
+        if (parts.Length != 2 || !IsFullId(parts[0]) || !IsFullId(parts[1]))
+        {
+            throw new VdiffException("unexpected diff-tree patch header");
+        }
+
+        return (IsZeroId(parts[0]) ? null : parts[0], IsZeroId(parts[1]) ? null : parts[1]);
+    }
+
+    static Hunk ReadHunkHeader(ReadOnlySpan<byte> line)
+    {
+        // Only the range part is read; the function context after it can hold any bytes, so Latin-1 is used
+        // to decode losslessly, and only the first bytes are looked at.
+        var text = Encoding.Latin1.GetString(line[..Math.Min(line.Length, 96)]);
+        var match = HunkHeaderPattern().Match(text);
+        if (!match.Success)
+        {
+            throw new VdiffException("unexpected diff-tree hunk header");
+        }
+
+        return new Hunk(
+            HunkNumber(match.Groups[1], 0),
+            HunkNumber(match.Groups[2], 1),
+            HunkNumber(match.Groups[3], 0),
+            HunkNumber(match.Groups[4], 1));
+    }
+
+    static int HunkNumber(System.Text.RegularExpressions.Group group, int whenMissing)
+    {
+        if (!group.Success)
+        {
+            return whenMissing;
+        }
+
+        if (!int.TryParse(group.Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value))
+        {
+            throw new VdiffException("unexpected diff-tree hunk header");
+        }
+
+        return value;
+    }
+
+    [GeneratedRegex(@"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", RegexOptions.CultureInvariant)]
+    private static partial Regex HunkHeaderPattern();
 
     // ---- repository location ----
 
