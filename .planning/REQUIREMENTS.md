@@ -30,10 +30,10 @@ roadmap) and have no counterpart in that file yet.
 
 ### Inputs and scope
 
-- [ ] **R-01**: Resolve head and base (merge-base) from ADO PR variables and extract a full model of both commits
+- [x] **R-01**: Resolve head and base (merge-base) from ADO PR variables and extract a full model of both commits
 - [ ] **R-02**: Read every target-specific setting from `.visualise-diffs.yml`
 - [ ] **R-03**: Apply overridable default exclusions (tests opt-in, `*.Designer.cs`, generated, build output, vendored/`dist/`)
-- [ ] **R-04**: Skip draft and fork PRs; no thread, exit 0
+- [x] **R-04**: Skip draft and fork PRs; no thread, exit 0
 
 ### Extraction
 
@@ -108,8 +108,8 @@ Phases are defined in `.planning/ROADMAP.md`. Each requirement maps to exactly o
 | R-23 | Phase 2 | Complete |
 | ACC-01 | Phase 2 | Partial (Phase 2: harness and five fixtures delivered, all outputs red by design; green progressively in Phases 5 to 7; tick at Phase 7) |
 | ACC-02 | Phase 2 | Complete |
-| R-01 | Phase 3 | Pending |
-| R-04 | Phase 3 | Pending |
+| R-01 | Phase 3 | Complete |
+| R-04 | Phase 3 | Complete |
 | R-02 | Phase 4 | Pending |
 | R-03 | Phase 4 | Pending |
 | R-05 | Phase 4 | Pending |
