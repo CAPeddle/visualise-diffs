@@ -1,0 +1,139 @@
+using System.Text.RegularExpressions;
+using Vdiff.Core.Git;
+
+namespace Vdiff.Core.Ado;
+
+/// <summary>
+/// The Azure Pipelines pull-request facts <c>--pr</c> runs on, read from the build's environment variables
+/// and validated before any git call (R-01, D-13). Every variable is checked for its shape and a failure
+/// is a fixed message that names the variable and never echoes its value (T-03-21, T-03-22). Nothing in
+/// here is a secret: <c>SYSTEM_ACCESSTOKEN</c> is never read, and the generated <c>ToString</c> of this
+/// type prints every property.
+/// </summary>
+/// <param name="PullRequestId"><c>System.PullRequest.PullRequestId</c>: a positive number of at most nine digits.</param>
+/// <param name="SourceCommitId"><c>System.PullRequest.SourceCommitId</c>: the tip of the PR branch, the head of the comparison (D-02).</param>
+/// <param name="TargetBranch"><c>System.PullRequest.TargetBranch</c>: <c>refs/heads/&lt;name&gt;</c>.</param>
+/// <param name="SourceVersion"><c>Build.SourceVersion</c>: the merge commit the agent checked out; never analysed itself (D-02).</param>
+/// <param name="AgentTempDirectory"><c>Agent.TempDirectory</c>: an existing absolute directory, the parent of the exported trees (D-05).</param>
+public sealed partial record PrContext(
+    int PullRequestId,
+    string SourceCommitId,
+    string TargetBranch,
+    string SourceVersion,
+    string AgentTempDirectory)
+{
+    /// <summary>The environment name of <c>System.PullRequest.PullRequestId</c>.</summary>
+    public const string PullRequestIdVariable = "SYSTEM_PULLREQUEST_PULLREQUESTID";
+
+    /// <summary>The environment name of <c>System.PullRequest.SourceCommitId</c>.</summary>
+    public const string SourceCommitIdVariable = "SYSTEM_PULLREQUEST_SOURCECOMMITID";
+
+    /// <summary>The environment name of <c>System.PullRequest.TargetBranch</c>.</summary>
+    public const string TargetBranchVariable = "SYSTEM_PULLREQUEST_TARGETBRANCH";
+
+    /// <summary>The environment name of <c>Build.SourceVersion</c>.</summary>
+    public const string SourceVersionVariable = "BUILD_SOURCEVERSION";
+
+    /// <summary>The environment name of <c>Agent.TempDirectory</c>.</summary>
+    public const string AgentTempDirectoryVariable = "AGENT_TEMPDIRECTORY";
+
+    /// <summary>The refusal when none of the pull-request variables is set: a manually queued or CI build.</summary>
+    public const string NotAPullRequestBuildMessage =
+        "--pr needs the System.PullRequest variables of an Azure Pipelines pull-request build; this build has none";
+
+    const string BranchPrefix = "refs/heads/";
+
+    /// <summary>
+    /// Reads and validates the variables through <paramref name="getEnvironmentVariable"/> (the process
+    /// environment in production, a dictionary in tests). With none of the pull-request id, source commit and
+    /// target branch set, the message is <see cref="NotAPullRequestBuildMessage"/>; otherwise the first
+    /// missing or malformed variable is named, in a fixed order, without its value.
+    /// </summary>
+    public static PrContext FromEnvironment(Func<string, string?> getEnvironmentVariable)
+    {
+        ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
+
+        var id = getEnvironmentVariable(PullRequestIdVariable);
+        var source = getEnvironmentVariable(SourceCommitIdVariable);
+        var target = getEnvironmentVariable(TargetBranchVariable);
+        if (string.IsNullOrEmpty(id) && string.IsNullOrEmpty(source) && string.IsNullOrEmpty(target))
+        {
+            throw new VdiffException(NotAPullRequestBuildMessage);
+        }
+
+        if (id is null || !PullRequestIdPattern().IsMatch(id)
+            || !int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var pullRequestId)
+            || pullRequestId <= 0)
+        {
+            throw Malformed("System.PullRequest.PullRequestId", PullRequestIdVariable);
+        }
+
+        var sourceCommit = RequireCommit(source, "System.PullRequest.SourceCommitId", SourceCommitIdVariable);
+
+        if (target is null || !IsValidTargetBranch(target))
+        {
+            throw Malformed("System.PullRequest.TargetBranch", TargetBranchVariable);
+        }
+
+        var version = RequireCommit(getEnvironmentVariable(SourceVersionVariable), "Build.SourceVersion", SourceVersionVariable);
+
+        var temp = getEnvironmentVariable(AgentTempDirectoryVariable);
+        if (string.IsNullOrEmpty(temp) || temp.Contains('\0') || !Path.IsPathFullyQualified(temp) || !Directory.Exists(temp))
+        {
+            throw Malformed("Agent.TempDirectory", AgentTempDirectoryVariable);
+        }
+
+        return new PrContext(pullRequestId, sourceCommit, target, version, temp);
+    }
+
+    /// <summary>The branch name after <c>refs/heads/</c>; the target branch was validated, so the prefix is there.</summary>
+    public string TargetBranchName => TargetBranch[BranchPrefix.Length..];
+
+    static string RequireCommit(string? value, string name, string environmentName)
+    {
+        if (value is null)
+        {
+            throw Malformed(name, environmentName);
+        }
+
+        try
+        {
+            GitObjectReader.ValidateCommitInput(value);
+        }
+        catch (VdiffException)
+        {
+            // The commit-id message does not echo the value, but the variable-named one is the contract here.
+            throw Malformed(name, environmentName);
+        }
+
+        return value;
+    }
+
+    // refs/heads/<name>: shape by regex, then the rules git itself applies to a branch name that the regex
+    // alone cannot state (no "..", no "//", no leading "-" or "/", no ending "/", "." or ".lock"). The name
+    // becomes part of a ref the reader looks up, so nothing wider than this is accepted (T-03-21).
+    static bool IsValidTargetBranch(string target)
+    {
+        if (!TargetBranchPattern().IsMatch(target))
+        {
+            return false;
+        }
+
+        var name = target[BranchPrefix.Length..];
+        return !name.Contains("..", StringComparison.Ordinal)
+            && !name.Contains("//", StringComparison.Ordinal)
+            && name[0] is not ('-' or '/')
+            && !name.EndsWith('/')
+            && !name.EndsWith('.')
+            && !name.EndsWith(".lock", StringComparison.Ordinal);
+    }
+
+    static VdiffException Malformed(string name, string environmentName) =>
+        new($"{name} ({environmentName}) is missing or malformed");
+
+    [GeneratedRegex("^[0-9]{1,9}\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex PullRequestIdPattern();
+
+    [GeneratedRegex("^refs/heads/[A-Za-z0-9._/-]+\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex TargetBranchPattern();
+}

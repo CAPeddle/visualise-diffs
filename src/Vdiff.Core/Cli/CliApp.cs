@@ -1,3 +1,4 @@
+using Vdiff.Core.Ado;
 using Vdiff.Core.Extraction;
 using Vdiff.Core.Git;
 using Vdiff.Core.Output;
@@ -37,7 +38,10 @@ internal sealed record CliHooks(
 /// otherwise), run the pipeline over the exported trees, refuse an <c>--out</c> inside
 /// the repository a second time (a link may have been swapped in while the pipeline ran), and only
 /// then create and hold <c>--out</c> and write the five files, so a failure before the write leaves
-/// it absent or untouched (T-01-28).
+/// it absent or untouched (T-01-28). In pull-request mode (<c>--pr</c>) the order is: the pull-request
+/// variables (validated before any git call, D-13), the repository, the <c>--out</c> check, the history
+/// (head is the source commit, base the merge base with the target tip, D-02, D-17), the trees (under
+/// <c>Agent.TempDirectory</c>), the pipeline, the write.
 /// </summary>
 public static class CliApp
 {
@@ -103,7 +107,12 @@ public static class CliApp
             }
 
             // Read before any git work, so a malformed value fails fast and creates nothing (T-01-58).
-            var protectedDirectories = ParseProtectedDirectories(hooks?.GetEnvironmentVariable ?? Environment.GetEnvironmentVariable);
+            var getEnvironmentVariable = hooks?.GetEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+            var protectedDirectories = ParseProtectedDirectories(getEnvironmentVariable);
+
+            // D-13: PR mode is entered by --pr alone; its variables are validated before any git call, so a
+            // later step can put its own skips between this validation and the history work.
+            var pr = options.Pr ? PrContext.FromEnvironment(getEnvironmentVariable) : null;
 
             var repoPath = Path.GetFullPath(options.Repo);
             if (!Directory.Exists(repoPath))
@@ -114,16 +123,29 @@ public static class CliApp
             // The constructor reads `git --version` once and refuses git older than 2.45 (D-11).
             var reader = new GitObjectReader(repoPath);
             var location = reader.Locate();
-            var baseId = reader.ResolveCommit(options.Base);
-            var headId = reader.ResolveCommit(options.Head);
 
             var outPath = Path.GetFullPath(options.Out);
             _ = RefuseUnsafeOut(outPath, location, protectedDirectories);
 
+            string baseId;
+            string headId;
+            if (pr is null)
+            {
+                baseId = reader.ResolveCommit(options.Base);
+                headId = reader.ResolveCommit(options.Head);
+            }
+            else
+            {
+                // D-02, D-17: head is the PR source commit whatever is checked out; base the merge base.
+                var comparison = ComparisonResolver.ResolvePullRequest(reader, pr.SourceCommitId, pr.SourceVersion, pr.TargetBranch);
+                baseId = comparison.BaseId;
+                headId = comparison.HeadId;
+            }
+
             // The exported trees live in a fresh directory judged like --out: nothing is created in the
             // repository or a protected directory (D-05).
             var treeRoot = Path.GetFullPath(
-                Path.Combine(hooks?.TreesParent ?? Path.GetTempPath(), TreeWorkspace.DirectoryPrefix + Guid.NewGuid().ToString("N")));
+                Path.Combine(hooks?.TreesParent ?? pr?.AgentTempDirectory ?? Path.GetTempPath(), TreeWorkspace.DirectoryPrefix + Guid.NewGuid().ToString("N")));
             var resolvedTreeRoot = RefuseUnsafeTreeRoot(treeRoot, location, protectedDirectories);
             workspace = TreeWorkspace.Create(
                 resolvedTreeRoot,
