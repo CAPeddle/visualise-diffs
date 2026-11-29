@@ -13,9 +13,19 @@ public sealed record TreeListing(string CommitOid, IReadOnlyList<TreeEntry> Entr
 /// <summary>The directories the base and head trees are exported into.</summary>
 public sealed record TreeRoots(string BaseRoot, string HeadRoot);
 
-/// <summary>The limits of one export. The per-file limit is the only one in this plan; later plans widen the record.</summary>
-public sealed record ExportLimits(long MaxFileBytes)
+/// <summary>
+/// The limits of one export, per side: bytes per file, bytes in total and number of files ([ASSUMED A6],
+/// reversible in this one record). The total and count default so a one-argument construction still means
+/// "only the per-file limit".
+/// </summary>
+public sealed record ExportLimits(
+    long MaxFileBytes,
+    long MaxTotalBytes = ExportLimits.DefaultTotalBytesPerSide,
+    int MaxFiles = ExportLimits.DefaultFilesPerSide)
 {
+    public const long DefaultTotalBytesPerSide = 1L << 30;
+    public const int DefaultFilesPerSide = 200_000;
+
     public static ExportLimits Default { get; } = new(4L * 1024 * 1024);
 }
 
@@ -55,6 +65,7 @@ public static class ExportReasons
     public const string PathInvalidOnOs = "path-invalid-on-os";
     public const string NonUtf8Path = "non-utf8-path";
     public const string CaseCollision = "case-collision";
+    public const string TotalTooLarge = "total-too-large";
 }
 
 /// <summary>What <c>TreeExporter.Plan</c> decided: the entries to write, in write order, and the skips in ordinal path order.</summary>
@@ -190,7 +201,8 @@ public sealed class TreeExporter
     /// directory, is a <see cref="ExportReasons.CaseCollision"/>; so the outcome is the same on every file
     /// system and a collision can never overwrite (T-03-15).
     /// </summary>
-    internal static ExportPlan Plan(TreeListing listing, ExportLimits limits, bool isWindows)
+    internal static ExportPlan Plan(
+        TreeListing listing, IReadOnlySet<string> priorityPaths, ExportLimits limits, bool isWindows)
     {
         var skipped = new List<ExportSkip>();
         var judged = new List<TreeEntry>();
@@ -262,7 +274,7 @@ public sealed class TreeExporter
         long maxChunkBytes = DefaultChunkBytes,
         bool? isWindows = null)
     {
-        var plan = Plan(listing, limits, isWindows ?? OperatingSystem.IsWindows());
+        var plan = Plan(listing, new HashSet<string>(StringComparer.Ordinal), limits, isWindows ?? OperatingSystem.IsWindows());
         var skipped = new List<ExportSkip>(plan.Skipped);
         var accepted = plan.ToWrite;
         foreach (var entry in accepted)
