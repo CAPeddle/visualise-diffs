@@ -131,6 +131,10 @@ Not asked in the discussion, left to research and planning:
 - **D-24:** The hunk diff in 03-04 runs over every changed file; a breach of its 256 MiB or 5-minute cap exits 1 even though nothing reads hunks until Phase 5. Accepted trade-off; time it at the first connected run.
 - **D-25:** Plans 03-01 and 03-02 stay at 13 files each.
 
+### Owner decisions during execution (2026-11-29)
+
+- **D-26:** Export-time path collision detection ignores case only (`OrdinalIgnoreCase`, which also folds non-ASCII case). NFC and NFD spellings of one name are not detected as a collision, because `InvariantGlobalization` (Phase 1 decision C22) makes `string.Normalize` a no-op. This amends 03-05 truth 3, its Task 1 behaviour line and T-03-15 ("NFC plus OrdinalIgnoreCase"). `FileMode.CreateNew` remains the safety net: on a file system that treats the two spellings as one name, the second write fails and is reported as `path-invalid-on-os`, so nothing is overwritten. The winner is then decided by blob-read order, not ordinal path order. C22 stays; no composition table is vendored.
+
 </decisions>
 
 <canonical_refs>
