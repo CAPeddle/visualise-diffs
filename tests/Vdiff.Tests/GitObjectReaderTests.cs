@@ -104,6 +104,33 @@ public class GitObjectReaderTests
         Assert.Equal(first, reader.ResolveCommit(first));
     }
 
+    // ---- shallow clones and the incomplete-clone messages (D-09, D-10) ----
+
+    [Fact]
+    public void IsShallow_is_false_for_a_normal_repository_and_true_for_a_depth_one_clone()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.h", "x\n");
+        repo.Commit("one");
+        repo.Write("b.h", "y\n");
+        repo.Commit("two");
+        var shallow = repo.CloneShallow("shallow", depth: 1, branch: "main");
+
+        Assert.False(new GitObjectReader(repo.RepoDir).IsShallow());
+        Assert.True(new GitObjectReader(shallow).IsShallow());
+    }
+
+    [Theory]
+    [InlineData(TreeExporter.IncompleteCloneMessage)]
+    [InlineData(GitObjectReader.ShallowCloneMessage)]
+    public void The_incomplete_clone_messages_name_the_fix_and_stay_short_and_fixed(string message)
+    {
+        Assert.Contains("never fetch", message);
+        Assert.Contains("fetchDepth: 0", message);
+        Assert.DoesNotContain("{", message);
+        Assert.True(message.Length < 200, $"the message is {message.Length} characters");
+    }
+
     // ---- git version gate ----
 
     [Fact]

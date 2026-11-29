@@ -60,12 +60,21 @@ public sealed record RepoLocation(string Root, string GitDir, string CommonDir, 
 /// <see cref="BoundedProcess"/> with the shared read-only prefix and environment of
 /// <see cref="GitCommand"/>. File content is not read here: it comes from <see cref="TreeExporter"/>,
 /// whose exported trees are the only way source reaches the sidecar. Nothing is checked out and
-/// nothing is written to the repository.
+/// nothing is written to the repository. The reader never fetches (D-09): a commit missing from a
+/// shallow clone is reported with <see cref="ShallowCloneMessage"/>, and a missing object anywhere
+/// else with <see cref="TreeExporter.IncompleteCloneMessage"/>, each naming the fix.
 /// </summary>
 public sealed partial class GitObjectReader
 {
     /// <summary>The rename limit passed to git (<c>-l</c>): above this many sources or destinations git skips its exhaustive rename pass (A6).</summary>
     public const int DefaultRenameLimit = 1000;
+
+    /// <summary>
+    /// The fixed message for a commit that is missing from a shallow clone: names the fix, never an id.
+    /// vdiff never fetches (D-09), so the only remedy is a clone that holds the history.
+    /// </summary>
+    public const string ShallowCloneMessage =
+        "the repository is a shallow clone and a commit vdiff needs is not in it; vdiff never fetches: use a full clone (in Azure Pipelines, check out with fetchDepth: 0)";
 
     const int MaxRenameLimit = 100_000;
     const long MaxListingBytes = 256L * 1024 * 1024;
@@ -150,7 +159,8 @@ public sealed partial class GitObjectReader
         var full = result.StdoutText.Trim();
         if (result.ExitCode != 0 || full.Length == 0)
         {
-            throw new VdiffException("the commit id does not name a commit in this repository");
+            // In a shallow clone the commit may simply be beyond the cut-off: say so and name the fix.
+            throw new VdiffException(IsShallow() ? ShallowCloneMessage : "the commit id does not name a commit in this repository");
         }
 
         if (!IsFullId(full))
@@ -165,6 +175,28 @@ public sealed partial class GitObjectReader
         }
 
         return full.ToLowerInvariant();
+    }
+
+    const string IsShallowFlag = "--is-shallow-repository";
+
+    /// <summary>
+    /// True when the repository is a shallow clone (a local <c>rev-parse</c> question, never a fetch).
+    /// Any answer other than <c>true</c> or <c>false</c> is a failure.
+    /// </summary>
+    public bool IsShallow()
+    {
+        var result = Run(GitCommand.Build(_repoPath, ["rev-parse", IsShallowFlag]), SmallLimits);
+        if (result.ExitCode != 0)
+        {
+            throw Failure("rev-parse " + IsShallowFlag, result);
+        }
+
+        return result.StdoutText.Trim() switch
+        {
+            "true" => true,
+            "false" => false,
+            _ => throw Failure("rev-parse " + IsShallowFlag, result),
+        };
     }
 
     // ---- changes between two commits ----
