@@ -1,6 +1,7 @@
 using Vdiff.Core.Ado;
 using Vdiff.Core.Extraction;
 using Vdiff.Core.Git;
+using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Core.Pipeline;
 using Vdiff.Core.Scope;
@@ -21,13 +22,15 @@ namespace Vdiff.Core.Cli;
 /// </param>
 /// <param name="TreesParent">The directory the exported trees are created under instead of the system temporary directory.</param>
 /// <param name="RenameLimit">The rename limit passed to git instead of <see cref="GitObjectReader.DefaultRenameLimit"/>, so a small repository can reach the limit.</param>
+/// <param name="CreateAdoHandler">Replaces the network handler of the pull-request lookup in tests (a fake that records requests, never asserts); null in production, which uses <see cref="AdoPullRequestClient.CreateDefaultHandler"/>.</param>
 internal sealed record CliHooks(
     Action? AfterPipeline = null,
     Action? AfterSecondCheck = null,
     Action<string>? AfterHeld = null,
     Func<string, string?>? GetEnvironmentVariable = null,
     string? TreesParent = null,
-    int? RenameLimit = null);
+    int? RenameLimit = null,
+    Func<HttpMessageHandler>? CreateAdoHandler = null);
 
 /// <summary>
 /// The whole tool behind <c>Main</c>: returns 0 on success and 1 on any failure (R27 contract)
@@ -39,9 +42,11 @@ internal sealed record CliHooks(
 /// the repository a second time (a link may have been swapped in while the pipeline ran), and only
 /// then create and hold <c>--out</c> and write the five files, so a failure before the write leaves
 /// it absent or untouched (T-01-28). In pull-request mode (<c>--pr</c>) the order is: the pull-request
-/// variables (validated before any git call, D-13), the repository, the <c>--out</c> check, the history
-/// (head is the source commit, base the merge base with the target tip, D-02, D-17), the trees (under
-/// <c>Agent.TempDirectory</c>), the pipeline, the write.
+/// variables (validated before any git call, D-13), the access token (read once and removed from the process
+/// environment before the first child process, T-03-29), the repository, the <c>--out</c> check, the skips (a fork
+/// pull request by variable with no network call, a draft by one read-only lookup that fails closed, D-14 to D-16:
+/// <c>skip.json</c> only, exit 0), the history (head is the source commit, base the merge base with the target tip,
+/// D-02, D-17), the trees (under <c>Agent.TempDirectory</c>), the pipeline, the write.
 /// </summary>
 public static class CliApp
 {
@@ -114,6 +119,16 @@ public static class CliApp
             // later step can put its own skips between this validation and the history work.
             var pr = options.Pr ? PrContext.FromEnvironment(getEnvironmentVariable) : null;
 
+            // T-03-29: the job token is read once, here, and removed from the process environment before the first
+            // child process (the git version probe below). ChildEnvironment strips it from every child as a second
+            // barrier. It lives only in this local: never in a record, a message, a file or a request URI.
+            string? token = null;
+            if (pr is not null)
+            {
+                token = getEnvironmentVariable(PrContext.AccessTokenVariable);
+                Environment.SetEnvironmentVariable(PrContext.AccessTokenVariable, null);
+            }
+
             var repoPath = Path.GetFullPath(options.Repo);
             if (!Directory.Exists(repoPath))
             {
@@ -126,6 +141,35 @@ public static class CliApp
 
             var outPath = Path.GetFullPath(options.Out);
             _ = RefuseUnsafeOut(outPath, location, protectedDirectories);
+
+            // D-14, D-16: a fork pull request is skipped before any network call and any history operation, so
+            // a depth-1 checkout skips too. The tree workspace below is created only after this point.
+            if (pr is { IsFork: true })
+            {
+                return Skip(SkipReasons.Fork, outPath, location, protectedDirectories, stdout);
+            }
+
+            // D-14, D-15: one read-only GET says whether a non-fork pull request is a draft. A lookup that cannot
+            // be read exits 1 and never counts as not-draft. A forkSource in the response is a second fork signal.
+            if (pr is not null)
+            {
+                if (string.IsNullOrEmpty(token))
+                {
+                    throw new VdiffException(AdoPullRequestClient.MissingTokenMessage);
+                }
+
+                using var handler = (hooks?.CreateAdoHandler ?? AdoPullRequestClient.CreateDefaultHandler)();
+                var state = new AdoPullRequestClient(handler).GetPullRequest(pr, token);
+                if (state.HasForkSource)
+                {
+                    return Skip(SkipReasons.Fork, outPath, location, protectedDirectories, stdout);
+                }
+
+                if (state.IsDraft)
+                {
+                    return Skip(SkipReasons.Draft, outPath, location, protectedDirectories, stdout);
+                }
+            }
 
             string baseId;
             string headId;
@@ -217,6 +261,28 @@ public static class CliApp
                 stdout.Write(line);
             }
         }
+    }
+
+    /// <summary>
+    /// The stdout line of a skipped pull request: fixed text, no identifier, LF-terminated. Only
+    /// <see cref="SkipReasons.Fork"/> and <see cref="SkipReasons.Draft"/> are skip reasons.
+    /// </summary>
+    internal static string SkipLine(string reason) => reason switch
+    {
+        SkipReasons.Fork => "vdiff: skipped: the pull request is from a fork; wrote skip.json and posted nothing\n",
+        SkipReasons.Draft => "vdiff: skipped: the pull request is a draft; wrote skip.json and posted nothing\n",
+        _ => throw new ArgumentOutOfRangeException(nameof(reason)),
+    };
+
+    // A skip writes skip.json and nothing else (D-16): the second containment check, the held directory, one
+    // file. Exit 0, stderr stays empty.
+    static int Skip(string reason, string outPath, RepoLocation location, IReadOnlyList<string> protectedDirectories, TextWriter stdout)
+    {
+        var resolvedOut = RefuseUnsafeOut(outPath, location, protectedDirectories);
+        using var held = HeldDirectory.Create(resolvedOut, p => FindRefusal(p, location, protectedDirectories));
+        OutputWriter.WriteSkip(held, new SkipFile(SkipFile.SchemaName, RunMeta.CurrentVdiffVersion, reason));
+        stdout.Write(SkipLine(reason));
+        return 0;
     }
 
     static int Fail(TextWriter stderr, string message)

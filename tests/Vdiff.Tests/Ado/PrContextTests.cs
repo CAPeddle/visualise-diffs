@@ -23,14 +23,7 @@ public sealed class PrContextTests : IDisposable
 
     public void Dispose() => Directory.Delete(_temp, recursive: true);
 
-    Dictionary<string, string> Valid() => new()
-    {
-        [PrContext.PullRequestIdVariable] = "7",
-        [PrContext.SourceCommitIdVariable] = Source,
-        [PrContext.TargetBranchVariable] = "refs/heads/main",
-        [PrContext.SourceVersionVariable] = Merge,
-        [PrContext.AgentTempDirectoryVariable] = _temp,
-    };
+    Dictionary<string, string> Valid() => PrAnalysisTests.PrVariables(Source, Merge, _temp);
 
     static PrContext Read(Dictionary<string, string> variables) =>
         PrContext.FromEnvironment(name => variables.TryGetValue(name, out var value) ? value : null);
@@ -42,6 +35,11 @@ public sealed class PrContextTests : IDisposable
         foreach (var value in new[] { "", "abc", "0", "-1", "1234567890", "+7", " 7", "٧" })
         {
             data.Add(PrContext.PullRequestIdVariable, "System.PullRequest.PullRequestId", value);
+        }
+
+        foreach (var value in new[] { "", "yes", "1", "0", "False ", " True", "true\n", "Fals" })
+        {
+            data.Add(PrContext.IsForkVariable, "System.PullRequest.IsFork", value);
         }
 
         foreach (var value in new[] { "", "main", "abc12", "--upload-pack=x", Source + "0000000000000000000000000000000000000000000000000000000000" })
@@ -69,6 +67,27 @@ public sealed class PrContextTests : IDisposable
             data.Add(PrContext.AgentTempDirectoryVariable, "Agent.TempDirectory", value);
         }
 
+        foreach (var value in new[]
+        {
+            "", "http://example.invalid/example-org/", "https://example.invalid/example-org", "https://user@example.invalid/example-org/",
+            "https://user:pw@example.invalid/example-org/", "https://example.invalid/example-org/?x=1", "https://example.invalid/example-org/#top",
+            "https://example.invalid/example-org/?", "example.invalid/example-org/", "ftp://example.invalid/example-org/",
+            "https://exa mple.invalid/example-org/", "https://example.invalid/example-org/\n", "https:\\\\example.invalid\\example-org\\",
+        })
+        {
+            data.Add(PrContext.CollectionUriVariable, "System.CollectionUri", value);
+        }
+
+        foreach (var value in new[]
+        {
+            "", "abc", "11111111222243338444555555555555", "{11111111-2222-4333-8444-555555555555}", "11111111-2222-4333-8444-555555555555\n",
+            "1111111-2222-4333-8444-555555555555", "gggggggg-2222-4333-8444-555555555555",
+        })
+        {
+            data.Add(PrContext.ProjectIdVariable, "System.TeamProjectId", value);
+            data.Add(PrContext.RepositoryIdVariable, "Build.Repository.Id", value);
+        }
+
         return data;
     }
 
@@ -77,7 +96,9 @@ public sealed class PrContextTests : IDisposable
     {
         var context = Read(Valid());
 
-        Assert.Equal(new PrContext(7, Source, "refs/heads/main", Merge, _temp), context);
+        Assert.Equal(
+            new PrContext(7, false, Source, "refs/heads/main", Merge, _temp, PrAnalysisTests.CollectionUri, PrAnalysisTests.ProjectGuid, PrAnalysisTests.RepositoryGuid),
+            context);
         Assert.Equal("main", context.TargetBranchName);
     }
 
@@ -124,10 +145,14 @@ public sealed class PrContextTests : IDisposable
 
     [Theory]
     [InlineData(PrContext.PullRequestIdVariable)]
+    [InlineData(PrContext.IsForkVariable)]
     [InlineData(PrContext.SourceCommitIdVariable)]
     [InlineData(PrContext.TargetBranchVariable)]
     [InlineData(PrContext.SourceVersionVariable)]
     [InlineData(PrContext.AgentTempDirectoryVariable)]
+    [InlineData(PrContext.CollectionUriVariable)]
+    [InlineData(PrContext.ProjectIdVariable)]
+    [InlineData(PrContext.RepositoryIdVariable)]
     public void A_variable_that_is_absent_while_the_others_are_set_fails_closed(string environmentName)
     {
         var variables = Valid();
@@ -174,6 +199,65 @@ public sealed class PrContextTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("True", true)]
+    [InlineData("true", true)]
+    [InlineData("TRUE", true)]
+    [InlineData("False", false)]
+    [InlineData("false", false)]
+    [InlineData("FALSE", false)]
+    public void IsFork_is_true_or_false_in_any_letter_case(string value, bool expected)
+    {
+        var variables = Valid();
+        variables[PrContext.IsForkVariable] = value;
+
+        Assert.Equal(expected, Read(variables).IsFork);
+    }
+
+    [Fact]
+    public void The_team_foundation_collection_address_is_used_when_the_collection_address_is_not_set()
+    {
+        var variables = Valid();
+        variables.Remove(PrContext.CollectionUriVariable);
+        variables[PrContext.TeamFoundationCollectionUriVariable] = "https://fallback.invalid/fallback-org/";
+
+        Assert.Equal("https://fallback.invalid/fallback-org/", Read(variables).CollectionUri);
+    }
+
+    [Fact]
+    public void The_collection_address_wins_over_the_team_foundation_one_and_a_malformed_fallback_names_itself()
+    {
+        var both = Valid();
+        both[PrContext.TeamFoundationCollectionUriVariable] = "https://fallback.invalid/fallback-org/";
+        Assert.Equal(PrAnalysisTests.CollectionUri, Read(both).CollectionUri);
+
+        var malformedPrimary = Valid();
+        malformedPrimary[PrContext.CollectionUriVariable] = "http://example.invalid/example-org/";
+        malformedPrimary[PrContext.TeamFoundationCollectionUriVariable] = "https://fallback.invalid/fallback-org/";
+        var primaryError = Assert.Throws<VdiffException>(() => Read(malformedPrimary));
+        Assert.Contains(PrContext.CollectionUriVariable, primaryError.Message, StringComparison.Ordinal);
+
+        var malformedFallback = Valid();
+        malformedFallback.Remove(PrContext.CollectionUriVariable);
+        malformedFallback[PrContext.TeamFoundationCollectionUriVariable] = "http://fallback.invalid/fallback-org/";
+        var fallbackError = Assert.Throws<VdiffException>(() => Read(malformedFallback));
+        Assert.Contains(PrContext.TeamFoundationCollectionUriVariable, fallbackError.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("fallback.invalid", fallbackError.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://dev.azure.example/org/")]
+    [InlineData("https://org.example.invalid/")]
+    [InlineData("https://server.invalid:8443/tfs/DefaultCollection/")]
+    [InlineData("HTTPS://example.invalid/example-org/")]
+    public void Ordinary_https_collection_addresses_ending_in_a_slash_are_accepted(string address)
+    {
+        var variables = Valid();
+        variables[PrContext.CollectionUriVariable] = address;
+
+        Assert.Equal(address, Read(variables).CollectionUri);
+    }
+
     [Fact]
     public void The_largest_nine_digit_pull_request_id_is_accepted()
     {
@@ -196,6 +280,6 @@ public sealed class PrContextTests : IDisposable
         });
 
         Assert.DoesNotContain(requested, name => name.Contains("TOKEN", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(5, requested.Distinct().Count());
+        Assert.Equal(9, requested.Distinct().Count());
     }
 }
