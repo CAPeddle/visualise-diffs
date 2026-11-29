@@ -197,9 +197,11 @@ public sealed class TreeExporter
     /// Decides, from the listing alone, which entries are written and which are skipped and why. No disk
     /// access. An entry is judged in this order: path not UTF-8, <see cref="PathRules"/>, symlink, gitlink,
     /// not a blob, over the per-file limit. Of the entries left, a path equal to an earlier one (in ordinal
-    /// path order) ignoring case and Unicode normalisation, or a file whose path is another entry's
-    /// directory, is a <see cref="ExportReasons.CaseCollision"/>; so the outcome is the same on every file
-    /// system and a collision can never overwrite (T-03-15). The rest are ordered changed paths first, then
+    /// path order) ignoring case, or a file whose path is another entry's directory, is a
+    /// <see cref="ExportReasons.CaseCollision"/>, so a collision is decided here and never by the file
+    /// system and can never overwrite (T-03-15). Unicode spellings of one name fold together only where
+    /// <see cref="CanNormalise"/> is true, which it is not under InvariantGlobalization (unmet, see the
+    /// 03-05 SUMMARY). The rest are ordered changed paths first, then
     /// source and project files, then the rest (ordinal path order within a tier) and taken until the byte
     /// or file budget would be passed: that entry and every later one are
     /// <see cref="ExportReasons.TotalTooLarge"/> (D-08). A skipped entry consumes no budget.
