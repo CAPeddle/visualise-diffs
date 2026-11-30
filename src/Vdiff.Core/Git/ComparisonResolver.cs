@@ -11,9 +11,13 @@ public sealed record Comparison(string BaseId, string HeadId, string TargetTip, 
 
 /// <summary>
 /// Turns the Azure Pipelines pull-request variables into a comparison (D-02, D-12, D-17). Head is the
-/// source commit. The target tip is the merge commit's first parent, but only when the merge commit's second
-/// parent is the source commit, which is what a merge of this pull request looks like; otherwise it is
-/// <c>refs/remotes/origin/&lt;target&gt;</c>; otherwise the run fails. Base is the first merge base of the tip
+/// source commit. The target tip is the merge commit's first parent, but only when the merge commit is in the
+/// clone and its second parent is the source commit, which is what a merge of this pull request looks like;
+/// otherwise it is <c>refs/remotes/origin/&lt;target&gt;</c>; otherwise the run fails. When the merge commit is
+/// absent (for example a checkout that fetched the PR source and the target branch but not the merge ref) the
+/// tip comes from <c>refs/remotes/origin/&lt;target&gt;</c>, and the base is then
+/// not pinned across re-runs of one build because it follows origin/target as the checkout fetched it
+/// (D-17 as amended 2026-11-30, UAT G-03-11). Base is the first merge base of the tip
 /// and head, so a target branch that moved after the branch point does not leak its own changes into the
 /// diff. Research's order-independent variant of the parent rule is not adopted (D-17 as written).
 /// A shallow clone fails with <see cref="GitObjectReader.ShallowCloneMessage"/> and nothing is fetched (D-09).
@@ -22,7 +26,7 @@ public static class ComparisonResolver
 {
     /// <summary>The refusal when neither the merge commit's parents nor an origin ref give the target tip.</summary>
     public const string NoTargetTipMessage =
-        "the pull request's target branch tip could not be found: Build.SourceVersion is not a merge commit whose second parent is System.PullRequest.SourceCommitId, and the clone has no refs/remotes/origin branch for the target";
+        "the pull request's target branch tip could not be found: Build.SourceVersion is not in the clone or is not a merge commit whose second parent is System.PullRequest.SourceCommitId, and the clone has no refs/remotes/origin branch for the target";
 
     /// <summary>The refusal when the source commit and the target tip share no history.</summary>
     public const string NoMergeBaseMessage =
