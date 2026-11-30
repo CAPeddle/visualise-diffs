@@ -44,9 +44,10 @@ public static class ComparisonResolver
 
         // A shallow miss is mapped to ShallowCloneMessage inside ResolveCommit.
         var head = reader.ResolveCommit(sourceCommitId);
-        var merge = reader.ResolveCommit(sourceVersion);
+        // The merge commit is optional (D-17 as amended 2026-11-30): only "no such commit" skips the parent check.
+        var merge = reader.TryResolveCommit(sourceVersion);
 
-        var parents = reader.ParentsOf(merge);
+        IReadOnlyList<string> parents = merge is null ? [] : reader.ParentsOf(merge);
         var tip = parents.Count == 2 && string.Equals(parents[1], head, StringComparison.Ordinal)
             ? parents[0]
             : reader.ResolveRemoteBranch(targetBranch[BranchPrefix.Length..]);
