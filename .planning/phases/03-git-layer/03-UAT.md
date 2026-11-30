@@ -1,18 +1,14 @@
 ---
-status: testing
+status: partial
 phase: 03-git-layer
 source: [03-VERIFICATION.md]
 started: 2026-11-29T20:43:46Z
-updated: 2026-11-29T20:43:46Z
+updated: 2026-11-30T20:54:55.264Z
 ---
 
 ## Current Test
 
-number: 1
-name: UNVERIFIED-PROHIBITION (human review recommended), 03-01: 'MUST NOT leave exported target source on disk after a run ends unless --keep-trees'. Non-authoritative LLM-judge verdict: upheld. Evidence: CliApp.Run finally block calls workspace.Finish(keepTrees); tests A_run_exports_both_trees_and_deletes_them_afterwards_leaving_the_repository_unchanged, A_hook_that_throws_after_the_pipeline_gives_exit_1_and_still_deletes_the_trees, Keep_trees_on_a_failed_run_keeps_the_trees_and_prints_the_same_line_while_a_run_without_the_flag_deletes_them.
-expected: |
-  Owner confirms the prohibition is satisfied, including on a hard kill (a killed process cannot run its finally block; no sweep exists by D-06).
-awaiting: user response
+[testing complete]
 
 ## Tests
 
@@ -33,7 +29,8 @@ evidence: "Fable 5.2 evaluation 2026-11-30 at 7c700f6. No fetch/pull/clone/ls-re
 
 ### 4. UNVERIFIED-PROHIBITION (human review recommended), 03-07: 'MUST NOT report a type as added or removed because its file could not be read on one side'. Non-authoritative verdict: upheld for the side-coded export reasons. Evidence: Exclusions.Build and the 11 UnreadableSideTests. Known residual disclosed in 03-07 SUMMARY: the sidecar's own parse-timeout and parse-error entries stay one-sided, so a type in a file the sidecar gives up on can still read as added or removed.
 expected: Owner confirms the residual is acceptable until a later phase.
-result: [pending]
+result: pass
+note: "Owner-accepted 2026-11-30 (option a). Fable 5.2 verified the export-reason exclusion (Exclusions.cs:31-79, TracerPipeline.cs:74-105; UnreadableSideTests 11/11). Accepted residual: sidecar parse-timeout/parse-error entries are added per side after the exclusion (ModelBuilder.cs:34-39), so a type in a file the sidecar gives up on at one commit can still read as added or removed. Tracked under Deferred Follow-Ups for Phase 4 or 5."
 
 ### 5. UNVERIFIED-PROHIBITION (human review recommended), 03-09: 'MUST NOT send any request to Azure DevOps other than the one read-only GET, and MUST NOT post, update or delete anything'. Non-authoritative verdict: upheld. Evidence: HttpMethod.Get is the only HTTP method in src; DraftLookupTests.The_lookup_is_one_read_only_get_with_the_bearer_token_and_no_body and A_fork_pull_request_makes_no_request_at_all_even_when_the_script_says_draft.
 expected: Owner confirms.
@@ -72,23 +69,97 @@ reason: "Needs a full-size target repository and a connected run to time the exp
 
 ### 11. Owner decision on code-review WR-03 and D-17's 'otherwise'. ComparisonResolver.ResolvePullRequest calls reader.ResolveCommit(sourceVersion) unconditionally, so a Build.SourceVersion that is not in the object store aborts with exit 1 instead of using the origin/<target> fallback. The fallback is built and tested for a merge commit whose second parent is not the source commit (MergeBaseTests.A_merge_whose_second_parent_is_another_commit_is_not_trusted_for_its_first_parent) and for Build.SourceVersion equal to the source commit (A_build_source_version_equal_to_the_source_commit_falls_back_to_the_origin_ref). The absent-merge-commit case is neither promised in the 03-08 plan nor tested.
 expected: Owner states whether 'otherwise fall back' includes an absent merge commit. If yes, change ResolvePullRequest and add a test; if no, say so in D-17 and the class comment.
-result: [pending]
+result: issue
+reported: "Follow Fable recommendations — yes, 'otherwise' includes an absent merge commit: make the merge-commit resolve optional, keep the shallow-clone message, add a test, and record in D-17 that the base is no longer pinned across re-runs in that case."
+severity: major
 
 ### 12. Owner decision on code-review WR-01 (reused --out). WriteAll never removes a stale skip.json and WriteSkip never removes the six run files. No test covers a reused --out; every skip test starts from an empty directory.
 expected: Owner decides whether each mode should own its directory (delete the other mode's files), or whether Phase 9 guarantees a fresh --out. Phases 8 and 9 detect a skip by reading skip.json, so a stale file would misreport.
-result: [pending]
+result: issue
+reported: "Follow Fable recommendations — option (a): each mode owns the directory. WriteAll deletes a stale skip.json and WriteSkip deletes the six run files, with two tests."
+severity: major
 
 ### 13. Owner triage of the five open code-review warnings (all 'open' in 03-REVIEW-DISPOSITION.md): WR-01, WR-02, WR-03, WR-04, WR-05.
 expected: Each is fixed, deferred with a reference, or accepted with a reason. WR-04 (target branch names with + # @ ! or non-ASCII fail closed with exit 1 although the name is used only in the fallback) and WR-05 (git started by bare name on Windows, so a git.exe in the PR's checked-out working directory can win the search) are the two with real-world reach. WR-02 matches 03-05 truth 2 as written and is not a plan violation.
-result: [pending]
+result: issue
+reported: "Follow Fable recommendations — fix WR-01, WR-03, WR-04 and WR-05 in a gap-closure plan; defer WR-02."
+severity: major
+note: "WR-01 is gap G-03-12 and WR-03 is gap G-03-11; this test's gap G-03-13 covers WR-04 and WR-05. WR-02 is deferred (Deferred Follow-Ups)."
 
 ## Summary
 
 total: 13
-passed: 3
-issues: 0
-pending: 5
+passed: 5
+issues: 3
+pending: 0
 skipped: 0
 blocked: 5
 
 ## Gaps
+
+<!-- Diagnosis: root causes below come from the Fable 5.2 UAT evaluation of 2026-11-30, which checked each code-review claim against HEAD 7c700f6 (no src/tests commit since review 0640ec9). Not re-diagnosed by separate debug agents: the defects are the reviewed ones, located to file:line. -->
+- gap_id: G-03-11
+  truth: "A Build.SourceVersion merge commit that is absent from the object store falls back to origin/<target> (D-17 'otherwise'), instead of aborting with exit 1"
+  status: failed
+  reason: "User reported: Follow Fable recommendations — yes, 'otherwise' includes an absent merge commit (code-review WR-03)"
+  severity: major
+  test: 11
+  root_cause: "ComparisonResolver.ResolvePullRequest calls reader.ResolveCommit(sourceVersion) unconditionally; GitObjectReader throws 'does not name a commit' (or the shallow message) for an absent id, so the run exits 1 before reaching the origin/<target> fallback"
+  artifacts:
+    - path: "src/Vdiff.Core/Git/ComparisonResolver.cs"
+      issue: "line 47 resolves the merge commit unconditionally; fallback at lines 50-52 unreachable for an absent commit; class comment lines 13-19"
+    - path: "src/Vdiff.Core/Git/GitObjectReader.cs"
+      issue: "lines 160-163 throw for an absent commit id"
+    - path: ".planning/phases/03-git-layer/03-CONTEXT.md"
+      issue: "D-17 must record that the base is not pinned across re-runs when the merge commit is absent"
+  missing:
+    - "Make the merge-commit resolve optional in ResolvePullRequest (absent → origin/<target> fallback), keeping the shallow-clone message for a genuinely shallow checkout"
+    - "PR-mode test: Build.SourceVersion absent from the object store uses the origin fallback"
+    - "D-17 and class comment note: base not pinned across re-runs in this case"
+  debug_session: ""
+- gap_id: G-03-12
+  truth: "Reusing an --out directory across a skip run and a full run never leaves the other mode's files behind (Phases 8/9 read skip.json to detect a skip)"
+  status: failed
+  reason: "User reported: Follow Fable recommendations — option (a), each mode owns the directory (code-review WR-01)"
+  severity: major
+  test: 12
+  root_cause: "OutputWriter.WriteAll writes the six run files and deletes nothing; WriteSkip writes skip.json only; CliApp adds no cleanup, so a stale skip.json or stale run files survive a mode change"
+  artifacts:
+    - path: "src/Vdiff.Core/Output/OutputWriter.cs"
+      issue: "WriteAll lines 76-91 never removes skip.json; WriteSkip lines 98-99 never removes the six run files"
+    - path: "src/Vdiff.Core/Cli/CliApp.cs"
+      issue: "lines 279-286 no cleanup of the other mode's files"
+    - path: "tests/Vdiff.Tests/Ado/PrSkipTests.cs"
+      issue: "line 117 deletes skip.json by hand before a second run, masking the defect"
+  missing:
+    - "WriteAll deletes a stale skip.json; WriteSkip deletes the six run files"
+    - "Two tests: full run into a dir holding skip.json; skip run into a dir holding run files"
+  debug_session: ""
+- gap_id: G-03-13
+  truth: "A target branch name git accepts does not fail the run (WR-04), and git is not resolved by bare name from the working directory on Windows (WR-05)"
+  status: failed
+  reason: "User reported: Follow Fable recommendations — fix WR-04 and WR-05 (WR-01, WR-03 in G-03-12, G-03-11; WR-02 deferred)"
+  severity: major
+  test: 13
+  root_cause: "WR-04: PrContext allows only [A-Za-z0-9._/-] for the target branch and fails the run otherwise, though the name is used only in the origin fallback; GitObjectReader repeats a similar check. WR-05: BoundedProcess starts the bare name \"git\" with no working directory and no NoDefaultCurrentDirectoryInExePath, so Windows exe search can pick a git.exe from the current directory (inferred from review, not observed)"
+  artifacts:
+    - path: "src/Vdiff.Core/Ado/PrContext.cs"
+      issue: "line 229 character whitelist; lines 105-108 fail the run for any other target branch"
+    - path: "src/Vdiff.Core/Git/GitObjectReader.cs"
+      issue: "lines 264-270 repeat a similar branch-name check"
+    - path: "src/Vdiff.Core/Process/BoundedProcess.cs"
+      issue: "line 39 starts bare \"git\""
+  missing:
+    - "Validate the target branch with git's refname rules (or defer the check to the fallback path), with tests for + # @ ! and non-ASCII names; if a strict set is kept, record it in D-17 as an accepted limit"
+    - "Resolve git to an absolute path from PATH once (excluding the current directory) and start that; test or guard that a git.exe in the working directory is not used"
+  debug_session: ""
+
+## Deferred Follow-Ups
+
+- test: 4
+  idea: "Sidecar parse-timeout/parse-error entries stay one-sided (ModelBuilder.cs:34-39), so a type in a file the sidecar gives up on at one commit can read as added or removed. Extend the one-side exclusion to sidecar failures."
+  target_phase: "4 or 5"
+  deferred_at: 2026-11-30
+- test: 13
+  idea: "WR-02: TreeExporter.cs:521-547 turns any IOException (disk full, sharing violation) into a path-invalid-on-os skip and exits 0. Matches 03-05 truth 2 as written. Let disk-full fail the run in a later hardening pass."
+  deferred_at: 2026-11-30
