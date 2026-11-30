@@ -3,9 +3,9 @@ phase: "3"
 slug: "git-layer"
 # status lifecycle: draft (seeded by plan-phase) → validated (set by validate-phase §6)
 # audit-milestone §5.5 distinguishes NOT-VALIDATED (draft) from PARTIAL (validated + nyquist_compliant: false) (#2117)
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: "2026-11-26"
 ---
 
@@ -41,25 +41,25 @@ Rules carried from research: any test class that calls `CliApp.Run` or the real 
 
 ## Per-Task Verification Map
 
-Filled in by the planner and executor once plan and task IDs exist. Requirement-to-test map from research:
+Filled in by the planner; statuses set by /gsd-validate-phase on 2026-11-30 from the merged full-suite run (1346 passed, 0 failed, HEAD 48006f0) and the verifier's Category=Git run (364 passed). Requirement-to-test map from research:
 
 | Req / Criterion | Behaviour | Plan / Task | Test Type | Automated Command | File Exists | Status |
 |-----------------|-----------|-------------|-----------|-------------------|-------------|--------|
-| R-01 / SC1 | head = SourceCommitId; base = merge-base(target tip, head); target tip = the merge commit's first parent after verifying its second parent is SourceCommitId (D-17 as locked; research's order-independent variant not adopted); `origin/<target>` fallback; no merge-base exits 1; criss-cross records other bases | 03-08 T1, T3 | integration | `--filter "FullyQualifiedName~PrAnalysisTests\|FullyQualifiedName~MergeBaseTests"` | ❌ W0 | ⬜ pending |
-| R-01 / SC1 | both trees exported raw (CRLF/BOM kept), checkout and index untouched, trees deleted on success and failure, `--keep-trees` keeps and prints | 03-01 T1, T2 | integration | `--filter "FullyQualifiedName~TreeExportTests\|FullyQualifiedName~TreeLocationTests"` | ❌ W0 | ⬜ pending |
-| R-01 / SC1 | partial or shallow clone: `BAD`/`missing` object exits 1; shallow message names `fetchDepth: 0`; nothing fetched | 03-01 T1, 03-06 T1, T2 | integration | `--filter "FullyQualifiedName~IncompleteCloneTests\|FullyQualifiedName~HostileInputTests"` | ❌ W0 | ⬜ pending |
-| UAT input | a file unreadable on one side never turns its types `added`/`removed`; every in-scope export skip is excluded on both sides with `<side>-<reason>` | 03-07 T1 | integration | `--filter "FullyQualifiedName~UnreadableSideTests"` | ❌ W0 | ⬜ pending |
-| R-01 / SC2 | change list incl. whitespace-only files, rename pairs with score, rename limit, hunk ranges, CRLF-only change, `-diff` attribute neutralised | 03-04 T1, T2 | unit + integration | `--filter "FullyQualifiedName~ChangeSetTests\|FullyQualifiedName~HunkTests"` | ❌ W0 | ⬜ pending |
-| R-04 / SC3 | fork PR skipped: exit 0, `skip.json` only, zero HTTP requests | 03-09 T1, T2 | integration (fake handler) | `--filter "FullyQualifiedName~PrSkipTests\|FullyQualifiedName~DraftLookupTests"` | ❌ W0 | ⬜ pending |
-| R-04 / SC3 | draft PR skipped: exit 0, `skip.json` schema-valid, no other outputs | 03-09 T2 | integration (fake handler) | `--filter "FullyQualifiedName~DraftLookupTests"` | ❌ W0 | ⬜ pending |
-| R-04 | lookup failures exit 1 with fixed message; token never in stdout, stderr, files or child environment | 03-03 T1, 03-09 T3 | integration | `--filter "FullyQualifiedName~DraftLookupTests\|FullyQualifiedName~ChildEnvironmentTests"` | ❌ W0 | ⬜ pending |
-| D-12 | `other_merge_bases` only with several bases; schema-valid; run-meta hash re-pinned once | 03-02 T2, 03-08 T3 | contract + integration | `--filter "Category=Contract\|FullyQualifiedName~PrAnalysisTests"` | update existing | ⬜ pending |
-| D-16 | `skip.json` contract: fourth schema pinned, parity, negative row | 03-02 T3 | contract | `--filter "Category=Contract"` | update existing | ⬜ pending |
-| D-13 | `--pr` with `--base`/`--head` is an error; offline mode unchanged; PR variables fail closed | 03-08 T1, T2 | unit | `--filter "FullyQualifiedName~CliOptionsTests\|FullyQualifiedName~PrContextTests"` | update existing | ⬜ pending |
-| R-23 | different temp base directory gives byte-identical outputs; no absolute path in outputs | 03-01 T2 | integration | `--filter "FullyQualifiedName~DeterminismTests"` | extend existing | ⬜ pending |
-| D-05/D-06 | temp root inside analysed repo, vdiff repo or through a link is refused | 03-01 T2, 03-08 T1 | integration | `--filter "FullyQualifiedName~TreeLocationTests\|FullyQualifiedName~PrAnalysisTests"` | ❌ W0 | ⬜ pending |
-| Security | hostile tree (`..`, `.git`, reserved names, collisions, non-UTF-8) exports nothing outside the root | 03-05 T1 | unit + integration | `--filter "FullyQualifiedName~PathRulesTests\|FullyQualifiedName~TreeExportTests"` | ❌ W0 | ⬜ pending |
-| D-08 | tiered total and file-count limits, deterministic skips, out-of-scope count line | 03-05 T2 | unit + integration | `--filter "FullyQualifiedName~ExportPlanTests\|FullyQualifiedName~TreeExportTests"` | ❌ W0 | ⬜ pending |
+| R-01 / SC1 | head = SourceCommitId; base = merge-base(target tip, head); target tip = the merge commit's first parent after verifying its second parent is SourceCommitId (D-17 as locked; research's order-independent variant not adopted); `origin/<target>` fallback; no merge-base exits 1; criss-cross records other bases | 03-08 T1, T3 | integration | `--filter "FullyQualifiedName~PrAnalysisTests\|FullyQualifiedName~MergeBaseTests"` | ✅ | ✅ green |
+| R-01 / SC1 | both trees exported raw (CRLF/BOM kept), checkout and index untouched, trees deleted on success and failure, `--keep-trees` keeps and prints | 03-01 T1, T2 | integration | `--filter "FullyQualifiedName~TreeExportTests\|FullyQualifiedName~TreeLocationTests"` | ✅ | ✅ green |
+| R-01 / SC1 | partial or shallow clone: `BAD`/`missing` object exits 1; shallow message names `fetchDepth: 0`; nothing fetched | 03-01 T1, 03-06 T1, T2 | integration | `--filter "FullyQualifiedName~IncompleteCloneTests\|FullyQualifiedName~HostileInputTests"` | ✅ | ✅ green |
+| UAT input | a file unreadable on one side never turns its types `added`/`removed`; every in-scope export skip is excluded on both sides with `<side>-<reason>` | 03-07 T1 | integration | `--filter "FullyQualifiedName~UnreadableSideTests"` | ✅ | ✅ green |
+| R-01 / SC2 | change list incl. whitespace-only files, rename pairs with score, rename limit, hunk ranges, CRLF-only change, `-diff` attribute neutralised | 03-04 T1, T2 | unit + integration | `--filter "FullyQualifiedName~ChangeSetTests\|FullyQualifiedName~HunkTests"` | ✅ | ✅ green |
+| R-04 / SC3 | fork PR skipped: exit 0, `skip.json` only, zero HTTP requests | 03-09 T1, T2 | integration (fake handler) | `--filter "FullyQualifiedName~PrSkipTests\|FullyQualifiedName~DraftLookupTests"` | ✅ | ✅ green |
+| R-04 / SC3 | draft PR skipped: exit 0, `skip.json` schema-valid, no other outputs | 03-09 T2 | integration (fake handler) | `--filter "FullyQualifiedName~DraftLookupTests"` | ✅ | ✅ green |
+| R-04 | lookup failures exit 1 with fixed message; token never in stdout, stderr, files or child environment | 03-03 T1, 03-09 T3 | integration | `--filter "FullyQualifiedName~DraftLookupTests\|FullyQualifiedName~ChildEnvironmentTests"` | ✅ | ✅ green |
+| D-12 | `other_merge_bases` only with several bases; schema-valid; run-meta hash re-pinned once | 03-02 T2, 03-08 T3 | contract + integration | `--filter "Category=Contract\|FullyQualifiedName~PrAnalysisTests"` | ✅ | ✅ green |
+| D-16 | `skip.json` contract: fourth schema pinned, parity, negative row | 03-02 T3 | contract | `--filter "Category=Contract"` | ✅ | ✅ green |
+| D-13 | `--pr` with `--base`/`--head` is an error; offline mode unchanged; PR variables fail closed | 03-08 T1, T2 | unit | `--filter "FullyQualifiedName~CliOptionsTests\|FullyQualifiedName~PrContextTests"` | ✅ | ✅ green |
+| R-23 | different temp base directory gives byte-identical outputs; no absolute path in outputs | 03-01 T2 | integration | `--filter "FullyQualifiedName~DeterminismTests"` | ✅ | ✅ green |
+| D-05/D-06 | temp root inside analysed repo, vdiff repo or through a link is refused | 03-01 T2, 03-08 T1 | integration | `--filter "FullyQualifiedName~TreeLocationTests\|FullyQualifiedName~PrAnalysisTests"` | ✅ | ✅ green |
+| Security | hostile tree (`..`, `.git`, reserved names, collisions, non-UTF-8) exports nothing outside the root | 03-05 T1 | unit + integration | `--filter "FullyQualifiedName~PathRulesTests\|FullyQualifiedName~TreeExportTests"` | ✅ | ✅ green |
+| D-08 | tiered total and file-count limits, deterministic skips, out-of-scope count line | 03-05 T2 | unit + integration | `--filter "FullyQualifiedName~ExportPlanTests\|FullyQualifiedName~TreeExportTests"` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -67,11 +67,11 @@ Filled in by the planner and executor once plan and task IDs exist. Requirement-
 
 ## Wave 0 Requirements
 
-- [ ] `SyntheticRepo` extensions: `WriteTree`/`CommitTree`, `Merge` with an advancing clock, `Branch`, helpers for a `blob:none` clone and a depth-1 clone of the sandbox (local `file://` with `uploadpack.allowFilter`)
-- [ ] `tests/Vdiff.Tests/Git/` test classes named above, tagged `Category=Git`
-- [ ] A fake ADO `HttpMessageHandler` that records requests, and a fake child that dumps its environment for the token test
-- [ ] Updates to existing tests: `HostileInputTests`, `GitObjectReaderTests`, `ModelBuilderTests`, `ModelDifferTests`, `CliOptionsTests`, `RepoUnchangedMatrixTests`, `TracerEndToEndTests`, `SchemaValidationTests`, `SchemaFreezeTests`
-- [ ] `docs/how-to/private-fixtures.md` updated: private runs write target source to a deleted temp directory; a full clone is required
+- [x] `SyntheticRepo` extensions: `WriteTree`/`CommitTree`, `Merge` with an advancing clock, `Branch`, helpers for a `blob:none` clone and a depth-1 clone of the sandbox (local `file://` with `uploadpack.allowFilter`)
+- [x] `tests/Vdiff.Tests/Git/` test classes named above, tagged `Category=Git`
+- [x] A fake ADO `HttpMessageHandler` that records requests, and a fake child that dumps its environment for the token test
+- [x] Updates to existing tests: `HostileInputTests`, `GitObjectReaderTests`, `ModelBuilderTests`, `ModelDifferTests`, `CliOptionsTests`, `RepoUnchangedMatrixTests`, `TracerEndToEndTests`, `SchemaValidationTests`, `SchemaFreezeTests`
+- [x] `docs/how-to/private-fixtures.md` updated: private runs write target source to a deleted temp directory; a full clone is required
 
 ---
 
@@ -87,11 +87,19 @@ Filled in by the planner and executor once plan and task IDs exist. Requirement-
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 60s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 60s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** validated 2026-11-30 (/gsd-validate-phase). Manual-only rows remain open in 03-UAT.md.
+
+## Validation Audit 2026-11-30
+
+| Metric | Count |
+|---|---|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
