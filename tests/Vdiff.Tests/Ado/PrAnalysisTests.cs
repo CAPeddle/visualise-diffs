@@ -348,6 +348,42 @@ public class PrAnalysisTests
     }
 
     [Fact]
+    public void A_pull_request_into_a_target_branch_with_a_plus_in_its_name_runs_through_the_merge_commit()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = BuildPrHistory(repo, advanceMain: true);
+        var sandbox = NewSandbox(repo);
+
+        var exit = RunPr(repo, repo.RepoDir, PrVariables(pr, sandbox, "refs/heads/release/1.0+hotfix"), out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        using var meta = ReadMeta(repo);
+        Assert.Equal(pr.Source, meta.RootElement.GetProperty("head_commit").GetString());
+        Assert.Equal(pr.BranchPoint, meta.RootElement.GetProperty("base_commit").GetString());
+    }
+
+    [Fact]
+    public void A_pull_request_into_a_target_branch_with_a_plus_in_its_name_runs_through_the_origin_fallback()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = BuildPrHistory(repo, advanceMain: true);
+        Assert.False(repo.HasObject(repo.RepoDir, AbsentCommit));
+        repo.UpdateRef("refs/remotes/origin/release/1.0+hotfix", pr.TargetTip);
+        var sandbox = NewSandbox(repo);
+        var variables = PrVariables(pr, sandbox, "refs/heads/release/1.0+hotfix");
+        variables[PrContext.SourceVersionVariable] = AbsentCommit;
+
+        var exit = RunPr(repo, repo.RepoDir, variables, out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        using var meta = ReadMeta(repo);
+        Assert.Equal(pr.Source, meta.RootElement.GetProperty("head_commit").GetString());
+        Assert.Equal(pr.BranchPoint, meta.RootElement.GetProperty("base_commit").GetString());
+    }
+
+    [Fact]
     public void A_merge_commit_that_is_absent_and_no_origin_ref_fail_with_the_no_target_tip_message()
     {
         using var repo = new SyntheticRepo();
