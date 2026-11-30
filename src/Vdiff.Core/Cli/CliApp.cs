@@ -40,7 +40,7 @@ internal sealed record CliHooks(
 /// trees (judged like <c>--out</c>, and deleted when the run ends unless <c>--keep-trees</c> says
 /// otherwise), run the pipeline over the exported trees, refuse an <c>--out</c> inside
 /// the repository a second time (a link may have been swapped in while the pipeline ran), and only
-/// then create and hold <c>--out</c> and write the five files, so a failure before the write leaves
+/// then create and hold <c>--out</c> and write the run files (a full run also removes a stale skip.json), so a failure before the write leaves
 /// it absent or untouched (T-01-28). In pull-request mode (<c>--pr</c>) the order is: the pull-request
 /// variables (validated before any git call, D-13), the access token (read once and removed from the process
 /// environment before the first child process, T-03-29), the repository, the <c>--out</c> check, the skips (a fork
@@ -274,8 +274,8 @@ public static class CliApp
         _ => throw new ArgumentOutOfRangeException(nameof(reason)),
     };
 
-    // A skip writes skip.json and nothing else (D-16): the second containment check, the held directory, one
-    // file. Exit 0, stderr stays empty.
+    // A skip writes skip.json, removes the six run outputs an earlier full run left in --out (UAT G-03-12), and
+    // writes nothing else (D-16): the second containment check, the held directory, one file. Exit 0, stderr stays empty.
     static int Skip(string reason, string outPath, RepoLocation location, IReadOnlyList<string> protectedDirectories, TextWriter stdout)
     {
         var resolvedOut = RefuseUnsafeOut(outPath, location, protectedDirectories);

@@ -114,15 +114,71 @@ public class PrSkipTests
         AssertSkipFile(repo, SkipReasons.Draft);
         Assert.Single(draft.Requests);
 
-        File.Delete(Path.Combine(repo.OutDir, SkipFile.FileName));
+        var skipBytes = File.ReadAllBytes(Path.Combine(repo.OutDir, SkipFile.FileName));
         var notDraft = FakeAdoHandler.NotDraft();
         exit = Run(clone, repo.OutDir, PrAnalysisTests.PrHooks(variables, new CliHooks(CreateAdoHandler: () => notDraft)), out stdout, out stderr);
 
         Assert.Equal(1, exit);
         Assert.Equal("vdiff: " + GitObjectReader.ShallowCloneMessage + "\n", stderr);
         Assert.Equal("", stdout);
-        Assert.Empty(OutEntries(repo));
+        // A failed run leaves --out as it was (T-01-28), so the exit code, not skip.json, reports the failure.
+        Assert.Equal([SkipFile.FileName], OutEntries(repo));
+        Assert.Equal(skipBytes, File.ReadAllBytes(Path.Combine(repo.OutDir, SkipFile.FileName)));
         Assert.Empty(Directory.GetFileSystemEntries(sandbox));
+    }
+
+    [Fact]
+    public void A_fork_skip_after_a_full_run_into_the_same_out_directory_leaves_skip_json_only()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+
+        var exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables), out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(OutputWriter.FileNames.Order(StringComparer.Ordinal), OutEntries(repo).Order(StringComparer.Ordinal));
+
+        variables[PrContext.IsForkVariable] = "True";
+        exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables), out var stdout, out stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(CliApp.SkipLine(SkipReasons.Fork), stdout);
+        AssertSkipFile(repo, SkipReasons.Fork);
+    }
+
+    [Fact]
+    public void A_fork_skip_removes_hard_links_planted_at_the_run_file_names_and_leaves_their_targets_unchanged()
+    {
+        using var repo = new SyntheticRepo();
+        using var links = new LinkScratch();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+        variables[PrContext.IsForkVariable] = "True";
+        var victimDir = Path.Combine(repo.Root, "victims");
+        Directory.CreateDirectory(victimDir);
+        var victims = new string[OutputWriter.FileNames.Count];
+        for (var i = 0; i < victims.Length; i++)
+        {
+            victims[i] = Path.Combine(victimDir, $"victim-{i + 1}.txt");
+            File.WriteAllText(victims[i], $"original {i + 1}");
+            links.HardLink(Path.Combine(repo.OutDir, OutputWriter.FileNames[i]), victims[i]);
+        }
+
+        var exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables), out var stdout, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(CliApp.SkipLine(SkipReasons.Fork), stdout);
+        AssertSkipFile(repo, SkipReasons.Fork);
+        for (var i = 0; i < victims.Length; i++)
+        {
+            Assert.Equal($"original {i + 1}", File.ReadAllText(victims[i]));
+        }
     }
 
     [Fact]
@@ -135,6 +191,30 @@ public class PrSkipTests
         variables[PrContext.IsForkVariable] = "False";
 
         var exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables), out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(OutputWriter.FileNames.Order(StringComparer.Ordinal), OutEntries(repo).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(SkipFile.FileName, OutEntries(repo));
+    }
+
+    [Fact]
+    public void A_full_run_after_a_skip_into_the_same_out_directory_leaves_the_run_files_and_no_skip_json()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+
+        var draft = FakeAdoHandler.Json("{\"pullRequestId\": 7, \"isDraft\": true}");
+        var exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables, new CliHooks(CreateAdoHandler: () => draft)), out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        AssertSkipFile(repo, SkipReasons.Draft);
+
+        var notDraft = FakeAdoHandler.NotDraft();
+        exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables, new CliHooks(CreateAdoHandler: () => notDraft)), out _, out stderr);
 
         Assert.Equal("", stderr);
         Assert.Equal(0, exit);

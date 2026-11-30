@@ -72,6 +72,10 @@ public static class OutputWriter
     /// the directory is held. On Linux and macOS no handle is held: the resolved path is judged before and
     /// after the directories are created and the files are written by the resolved path, so the interval
     /// between that judgement and each write stays open for a process that is able to rename a directory.
+    /// A full run owns the directory's fixed names: a <see cref="SkipFile.FileName"/> left by an earlier skipped run is
+    /// removed first (UAT G-03-12), so no skip sits beside a full result; files with other names are not touched.
+    /// A run that fails before the write leaves <paramref name="held"/>'s directory untouched (T-01-28), so a consumer
+    /// reads the exit code before <see cref="SkipFile.FileName"/>.
     /// </summary>
     internal static void WriteAll(
         HeldDirectory held,
@@ -82,6 +86,7 @@ public static class OutputWriter
         string html,
         RunMeta meta)
     {
+        RemoveIfPresent(held.Path, SkipFile.FileName);
         WriteText(held.Path, BaseModelFile, Serialize(baseModel));
         WriteText(held.Path, HeadModelFile, Serialize(headModel));
         WriteText(held.Path, DiffJsonFile, Serialize(diff));
@@ -91,12 +96,29 @@ public static class OutputWriter
     }
 
     /// <summary>
+    /// Deletes <paramref name="fileName"/> from <paramref name="outDir"/> if it is there. It deletes a directory entry,
+    /// so a link planted at the name is removed and whatever it pointed to is untouched. A directory at the name, or
+    /// any other failure, throws and the run ends in exit 1. <paramref name="fileName"/> is always one of the fixed
+    /// constants, never a path from the analysed repository (T-01-28).
+    /// </summary>
+    static void RemoveIfPresent(string outDir, string fileName) =>
+        File.Delete(Path.Combine(outDir, fileName));
+
+    /// <summary>
     /// Writes <see cref="SkipFile.FileName"/> into <paramref name="held"/> through the same temporary-name-plus-move
     /// write as the run outputs, and nothing else (D-16). A skip is not one of <see cref="FileNames"/>: the six run
-    /// outputs are never written beside it.
+    /// outputs are never written beside it. A skip owns the directory's fixed names too: the six run outputs an earlier
+    /// full run left are removed first (UAT G-03-12); files with other names are not touched.
     /// </summary>
-    internal static void WriteSkip(HeldDirectory held, SkipFile skip) =>
+    internal static void WriteSkip(HeldDirectory held, SkipFile skip)
+    {
+        foreach (var name in FileNames)
+        {
+            RemoveIfPresent(held.Path, name);
+        }
+
         WriteText(held.Path, SkipFile.FileName, Serialize(skip));
+    }
 
     /// <summary>
     /// Writes one file to a random temporary name created with <see cref="FileMode.CreateNew"/>
