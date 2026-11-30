@@ -265,18 +265,72 @@ public sealed partial class GitObjectReader
     const string RemoteBranchPrefix = "refs/remotes/origin/";
 
     /// <summary>
+    /// Whether <paramref name="name"/> (the part after <c>refs/heads/</c>) is a branch name by the rules of
+    /// <c>git check-ref-format --branch</c>: pure, no git call. Refused: empty, <c>@</c> alone, <c>HEAD</c>, a
+    /// leading <c>-</c>, a leading or trailing <c>/</c>, <c>//</c>, a trailing <c>.</c>, <c>..</c>, <c>@{</c>, a control
+    /// character or DEL, space, <c>~ ^ : ? * [</c> and backslash, an unpaired UTF-16 surrogate (it cannot become the
+    /// UTF-8 bytes git receives), and any <c>/</c>-separated component that starts with <c>.</c> or ends with
+    /// <c>.lock</c>. Everything else is accepted, non-ASCII letters included. The name becomes one argument of a git
+    /// call, after <c>--end-of-options</c>, between a fixed prefix and the <c>^{commit}</c> suffix, and never appears
+    /// in a message; these rules keep it from being an option or a different revision expression (T-03-34).
+    /// </summary>
+    public static bool IsValidBranchName(string? name)
+    {
+        if (string.IsNullOrEmpty(name)
+            || name is "@" or "HEAD"
+            || name[0] is '-' or '/'
+            || name[^1] is '/' or '.'
+            || name.Contains("//", StringComparison.Ordinal)
+            || name.Contains("..", StringComparison.Ordinal)
+            || name.Contains("@{", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (c < ' ' || c == '\u007f' || c is ' ' or '~' or '^' or ':' or '?' or '*' or '[' or '\\')
+            {
+                return false;
+            }
+
+            if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 >= name.Length || !char.IsLowSurrogate(name[i + 1]))
+                {
+                    return false;
+                }
+
+                i++;
+            }
+            else if (char.IsLowSurrogate(c))
+            {
+                return false;
+            }
+        }
+
+        foreach (var component in name.Split('/'))
+        {
+            if (component.StartsWith('.') || component.EndsWith(".lock", StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// The full lowercase commit id <c>refs/remotes/origin/&lt;branchName&gt;</c> points at, or null when the clone
     /// has no such ref. Nothing is fetched. The name comes from a validated pipeline variable; it is checked
-    /// again here because it becomes part of a ref the reader looks up.
+    /// again here by <see cref="IsValidBranchName"/> because it becomes part of a ref the reader looks up.
     /// </summary>
     public string? ResolveRemoteBranch(string branchName)
     {
-        if (string.IsNullOrEmpty(branchName)
-            || !branchName.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '/' or '-')
-            || branchName[0] is '-' or '/'
-            || branchName.Contains("..", StringComparison.Ordinal))
+        if (!IsValidBranchName(branchName))
         {
-            throw new VdiffException("the target branch name is not a plain branch name");
+            throw new VdiffException("the target branch name is not a valid git branch name");
         }
 
         var result = Run(

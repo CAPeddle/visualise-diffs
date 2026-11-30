@@ -54,7 +54,7 @@ public sealed class PrContextTests : IDisposable
 
         foreach (var value in new[]
         {
-            "", "main", "refs/tags/v1", "refs/heads/", "refs/heads/../x", "refs/heads/-x", "refs/heads/a b", "refs/heads/x;y",
+            "", "main", "refs/tags/v1", "refs/heads/", "refs/heads/../x", "refs/heads/-x", "refs/heads/a b",
             "refs/heads/x.lock", "refs/heads/a//b", "refs/heads//x", "refs/heads/x/", "refs/heads/x.",
             "refs/heads/a..b", "refs/remotes/origin/main",
         })
