@@ -57,6 +57,9 @@ public sealed class PrContextTests : IDisposable
             "", "main", "refs/tags/v1", "refs/heads/", "refs/heads/../x", "refs/heads/-x", "refs/heads/a b",
             "refs/heads/x.lock", "refs/heads/a//b", "refs/heads//x", "refs/heads/x/", "refs/heads/x.",
             "refs/heads/a..b", "refs/remotes/origin/main",
+            "refs/heads/a~b", "refs/heads/a^b", "refs/heads/a:b", "refs/heads/a?b", "refs/heads/a*b", "refs/heads/a[b",
+            "refs/heads/a\\b", "refs/heads/a@{b", "refs/heads/@", "refs/heads/.hidden", "refs/heads/a/.b",
+            "refs/heads/a.lock/b", "refs/heads/HEAD",
         })
         {
             data.Add(PrContext.TargetBranchVariable, "System.PullRequest.TargetBranch", value);
@@ -178,6 +181,26 @@ public sealed class PrContextTests : IDisposable
         Assert.Equal("ABCDEF0123456789abcdef0123456789ABCDEF01", context.SourceCommitId);
     }
 
+    [Theory]
+    [InlineData("refs/heads/x;y")]
+    [InlineData("refs/heads/release/1.0+hotfix")]
+    [InlineData("refs/heads/users/alice/fix#123")]
+    [InlineData("refs/heads/feature/ünï")]
+    [InlineData("refs/heads/a@b")]
+    [InlineData("refs/heads/wow!")]
+    [InlineData("refs/heads/%,=$&()'")]
+    [InlineData("refs/heads/@x")]
+    public void Branch_names_git_accepts_are_accepted(string target)
+    {
+        var variables = Valid();
+        variables[PrContext.TargetBranchVariable] = target;
+
+        var context = Read(variables);
+
+        Assert.Equal(target, context.TargetBranch);
+        Assert.Equal(target["refs/heads/".Length..], context.TargetBranchName);
+    }
+
     [Fact]
     public void A_trailing_line_feed_or_a_NUL_character_does_not_slip_past_the_shape_checks()
     {
@@ -186,6 +209,11 @@ public sealed class PrContextTests : IDisposable
             (PrContext.PullRequestIdVariable, "7\n"),
             (PrContext.TargetBranchVariable, "refs/heads/x\n"),
             (PrContext.TargetBranchVariable, "refs/heads/x\0y"),
+            (PrContext.TargetBranchVariable, "refs/heads/a\tb"),
+            (PrContext.TargetBranchVariable, "refs/heads/a\u0001b"),
+            (PrContext.TargetBranchVariable, "refs/heads/a\u007fb"),
+            (PrContext.TargetBranchVariable, "refs/heads/a\ud800b"),
+            (PrContext.TargetBranchVariable, "refs/heads/a\udc00b"),
             (PrContext.SourceCommitIdVariable, Source + "\n"),
             (PrContext.AgentTempDirectoryVariable, _temp + "\0"),
         })
