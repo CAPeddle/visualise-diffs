@@ -313,6 +313,58 @@ public class PrAnalysisTests
         Assert.Empty(Directory.GetFileSystemEntries(sandbox));
     }
 
+    /// <summary>
+    /// A 40-hex commit id that no scripted repository holds. Every test that uses it asserts that with
+    /// <see cref="SyntheticRepo.HasObject"/> first, so the id stays absent whatever the history looks like.
+    /// </summary>
+    internal const string AbsentCommit = "1234567890abcdef1234567890abcdef12345678";
+
+    [Fact]
+    public void A_merge_commit_that_is_absent_from_a_complete_clone_falls_back_to_the_origin_ref_of_the_target()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = BuildPrHistory(repo, advanceMain: true);
+        Assert.False(repo.HasObject(repo.RepoDir, AbsentCommit));
+        repo.UpdateRef("refs/remotes/origin/main", pr.TargetTip);
+        var sandbox = NewSandbox(repo);
+        var before = RepoSnapshot.Take(repo.Root, repo.OutDir);
+        var variables = PrVariables(pr, sandbox);
+        variables[PrContext.SourceVersionVariable] = AbsentCommit;
+
+        var exit = RunPr(repo, repo.RepoDir, variables, out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        using (var meta = ReadMeta(repo))
+        {
+            Assert.Equal(pr.Source, meta.RootElement.GetProperty("head_commit").GetString());
+            Assert.Equal(pr.BranchPoint, meta.RootElement.GetProperty("base_commit").GetString());
+            Assert.False(meta.RootElement.TryGetProperty("other_merge_bases", out _));
+        }
+
+        Assert.Equal(["class Alpha"], ReadDiff(repo).Types.Select(t => t.Id));
+        Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox));
+    }
+
+    [Fact]
+    public void A_merge_commit_that_is_absent_and_no_origin_ref_fail_with_the_no_target_tip_message()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = BuildPrHistory(repo, advanceMain: true);
+        Assert.False(repo.HasObject(repo.RepoDir, AbsentCommit));
+        var sandbox = NewSandbox(repo);
+        var variables = PrVariables(pr, sandbox);
+        variables[PrContext.SourceVersionVariable] = AbsentCommit;
+
+        var exit = RunPr(repo, repo.RepoDir, variables, out _, out var stderr);
+
+        Assert.Equal(1, exit);
+        Assert.Equal("vdiff: " + ComparisonResolver.NoTargetTipMessage + "\n", stderr);
+        Assert.Empty(Directory.GetFileSystemEntries(repo.OutDir));
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox));
+    }
+
     [Fact]
     public void Without_the_pull_request_variables_a_hand_queued_run_exits_one_before_any_git_call()
     {

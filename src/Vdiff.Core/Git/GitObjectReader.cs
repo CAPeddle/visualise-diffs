@@ -148,19 +148,19 @@ public sealed partial class GitObjectReader
     }
 
     /// <summary>
-    /// Resolves a validated hexadecimal id to the full commit id. A branch or tag named like
-    /// an abbreviation would otherwise win over the commit, so the full id must start with
-    /// the input (T-01-31).
+    /// Resolves a validated hexadecimal id to the full commit id, or null when git finds no commit for it
+    /// ("no such commit in this repository"). It does not ask <see cref="IsShallow"/>: the caller decides what
+    /// an absent commit means. Malformed input, output that is not a full id and an abbreviation shadowed by a
+    /// branch or tag still throw (T-01-31, T-03-30).
     /// </summary>
-    public string ResolveCommit(string hex)
+    public string? TryResolveCommit(string hex)
     {
         ValidateCommitInput(hex);
         var result = Run(ResolveCommitArguments(_repoPath, hex), SmallLimits);
         var full = result.StdoutText.Trim();
         if (result.ExitCode != 0 || full.Length == 0)
         {
-            // In a shallow clone the commit may simply be beyond the cut-off: say so and name the fix.
-            throw new VdiffException(IsShallow() ? ShallowCloneMessage : "the commit id does not name a commit in this repository");
+            return null;
         }
 
         if (!IsFullId(full))
@@ -176,6 +176,16 @@ public sealed partial class GitObjectReader
 
         return full.ToLowerInvariant();
     }
+
+    /// <summary>
+    /// Resolves a validated hexadecimal id to the full commit id. A branch or tag named like
+    /// an abbreviation would otherwise win over the commit, so the full id must start with
+    /// the input (T-01-31).
+    /// </summary>
+    public string ResolveCommit(string hex) =>
+        // In a shallow clone the commit may simply be beyond the cut-off: say so and name the fix.
+        TryResolveCommit(hex)
+        ?? throw new VdiffException(IsShallow() ? ShallowCloneMessage : "the commit id does not name a commit in this repository");
 
     const string IsShallowFlag = "--is-shallow-repository";
 

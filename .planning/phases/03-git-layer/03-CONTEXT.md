@@ -80,6 +80,13 @@ pipeline template (Phase 9).
 - **D-17:** In PR mode the target tip comes from the merge commit (`Build.SourceVersion`), which
   pins the base across re-runs of one build: its first parent, after verifying that the second
   parent is `SourceCommitId`; otherwise fall back to `origin/<target>`.
+  **Amended 2026-11-30 (owner, UAT G-03-11, review WR-03):** "otherwise" includes a merge commit
+  that is not in the clone. The merge-commit lookup is optional, and an absent `Build.SourceVersion`
+  falls back to `origin/<target>`. In that case the base is
+  not pinned across re-runs of one build; it follows `origin/<target>` as the checkout fetched it.
+  A shallow checkout that yields no tip from either source still exits 1 with the `fetchDepth: 0`
+  message (D-09). D-09 and D-10 (a missing object means an incomplete clone) cover the objects the run
+  reads, which are the head, the merge base and their trees, not this optional merge-commit lookup.
 
 ### Renames and hunks
 - **D-18:** Rename pairs and hunks are internal records on the pipeline result, tested on a scripted

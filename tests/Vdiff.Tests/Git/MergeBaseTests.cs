@@ -295,4 +295,65 @@ public class MergeBaseTests
         Assert.Equal(GitObjectReader.ShallowCloneMessage, error.Message);
         Assert.False(repo.HasObject(clone, source));
     }
+
+    const string AbsentCommit = Vdiff.Tests.Ado.PrAnalysisTests.AbsentCommit;
+
+    [Fact]
+    public void A_merge_commit_that_is_absent_from_the_clone_falls_back_to_the_origin_ref_and_gives_the_present_merge_comparison()
+    {
+        using var repo = new SyntheticRepo();
+        var (branchPoint, source, tip, merge) = BuildMerge(repo);
+        Assert.False(repo.HasObject(repo.RepoDir, AbsentCommit));
+        repo.UpdateRef("refs/remotes/origin/main", tip);
+        var reader = new GitObjectReader(repo.RepoDir);
+
+        var comparison = ComparisonResolver.ResolvePullRequest(reader, source, AbsentCommit, Main);
+
+        Assert.Equal(new Comparison(branchPoint, source, tip, null), comparison);
+        Assert.Equal(comparison, ComparisonResolver.ResolvePullRequest(reader, source, merge, Main));
+    }
+
+    [Fact]
+    public void A_merge_commit_that_is_absent_without_an_origin_ref_is_refused_with_the_no_target_tip_message()
+    {
+        using var repo = new SyntheticRepo();
+        var (_, source, _, _) = BuildMerge(repo);
+        Assert.False(repo.HasObject(repo.RepoDir, AbsentCommit));
+
+        var error = Assert.Throws<VdiffException>(
+            () => ComparisonResolver.ResolvePullRequest(new GitObjectReader(repo.RepoDir), source, AbsentCommit, Main));
+
+        Assert.Equal(ComparisonResolver.NoTargetTipMessage, error.Message);
+    }
+
+    [Fact]
+    public void A_shallow_clone_without_the_merge_commit_and_without_an_origin_ref_for_the_target_gets_the_fetch_depth_message()
+    {
+        using var repo = new SyntheticRepo();
+        var (_, source, _, merge) = BuildMerge(repo);
+        var clone = repo.CloneShallow("shallow", depth: 1, branch: "feature");
+        Assert.True(repo.HasObject(clone, source));
+        Assert.False(repo.HasObject(clone, merge));
+
+        var error = Assert.Throws<VdiffException>(
+            () => ComparisonResolver.ResolvePullRequest(new GitObjectReader(clone), source, merge, Main));
+
+        Assert.Equal(GitObjectReader.ShallowCloneMessage, error.Message);
+        Assert.False(repo.HasObject(clone, merge));
+    }
+
+    [Fact]
+    public void A_build_source_version_shadowed_by_a_branch_name_fails_and_does_not_fall_back()
+    {
+        using var repo = new SyntheticRepo();
+        var (branchPoint, source, tip, merge) = BuildMerge(repo);
+        Assert.All(new[] { branchPoint, source, tip, merge }, id => Assert.False(id.StartsWith("deadbee", StringComparison.Ordinal)));
+        repo.Branch("deadbee", tip);
+        repo.UpdateRef("refs/remotes/origin/main", tip);
+
+        var error = Assert.Throws<VdiffException>(
+            () => ComparisonResolver.ResolvePullRequest(new GitObjectReader(repo.RepoDir), source, "deadbee", Main));
+
+        Assert.Equal("the commit id is shadowed by a branch or tag of the same name; pass the full 40-character id", error.Message);
+    }
 }
