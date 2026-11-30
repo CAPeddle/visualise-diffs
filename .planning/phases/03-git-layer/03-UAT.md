@@ -18,7 +18,8 @@ awaiting: user response
 
 ### 1. UNVERIFIED-PROHIBITION (human review recommended), 03-01: 'MUST NOT leave exported target source on disk after a run ends unless --keep-trees'. Non-authoritative LLM-judge verdict: upheld. Evidence: CliApp.Run finally block calls workspace.Finish(keepTrees); tests A_run_exports_both_trees_and_deletes_them_afterwards_leaving_the_repository_unchanged, A_hook_that_throws_after_the_pipeline_gives_exit_1_and_still_deletes_the_trees, Keep_trees_on_a_failed_run_keeps_the_trees_and_prints_the_same_line_while_a_run_without_the_flag_deletes_them.
 expected: Owner confirms the prohibition is satisfied, including on a hard kill (a killed process cannot run its finally block; no sweep exists by D-06).
-result: [pending]
+result: pass
+note: "Owner-accepted 2026-11-30 (option a). Fable 5.2 verified deletion on normal and failed exits (CliApp.cs:253-263, three cited tests pass). Accepted residuals: a hard kill (incl. the R26 timeout kill) and a failed delete (TreeWorkspace.cs:76 warns, exit 0) leave vdiff-trees-<guid>. PR mode relies on Agent.TempDirectory per-job cleanup, to be confirmed at the first connected run; offline case to be documented. D-06 (no sweep) stands."
 
 ### 2. UNVERIFIED-PROHIBITION (human review recommended), 03-01: 'MUST NOT write anything into the analysed repository while exporting its trees'. Non-authoritative verdict: upheld. Evidence: no git write verb in src (only rev-parse, ls-tree, cat-file, diff-tree, merge-base, version); RepoSnapshot before/after assertions in TreeExportTests and the Phase 1 RepoUnchangedMatrixTests (cited from the orchestrator's full-suite run).
 expected: Owner confirms.
