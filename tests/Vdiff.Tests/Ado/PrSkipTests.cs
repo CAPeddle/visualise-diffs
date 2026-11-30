@@ -143,6 +143,30 @@ public class PrSkipTests
     }
 
     [Fact]
+    public void A_full_run_after_a_skip_into_the_same_out_directory_leaves_the_run_files_and_no_skip_json()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = PrAnalysisTests.BuildPrHistory(repo, advanceMain: true);
+        var sandbox = PrAnalysisTests.NewSandbox(repo);
+        var variables = PrAnalysisTests.PrVariables(pr, sandbox);
+
+        var draft = FakeAdoHandler.Json("{\"pullRequestId\": 7, \"isDraft\": true}");
+        var exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables, new CliHooks(CreateAdoHandler: () => draft)), out _, out var stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        AssertSkipFile(repo, SkipReasons.Draft);
+
+        var notDraft = FakeAdoHandler.NotDraft();
+        exit = Run(repo.RepoDir, repo.OutDir, PrAnalysisTests.PrHooks(variables, new CliHooks(CreateAdoHandler: () => notDraft)), out _, out stderr);
+
+        Assert.Equal("", stderr);
+        Assert.Equal(0, exit);
+        Assert.Equal(OutputWriter.FileNames.Order(StringComparer.Ordinal), OutEntries(repo).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(SkipFile.FileName, OutEntries(repo));
+    }
+
+    [Fact]
     public void A_fork_skip_into_an_out_directory_inside_the_repository_is_still_refused_and_writes_nothing()
     {
         using var repo = new SyntheticRepo();
