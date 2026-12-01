@@ -166,7 +166,7 @@ Plans:
   2. The tool lists changed files, finds rename pairs with a similarity score, and maps diff hunks to source spans; unit tests on a scripted repo pass.
   3. A draft PR and a PR from a fork are each skipped: no thread is posted and the run exits 0. This holds for PR-triggered builds that carry the PR variables. A pipeline run queued by hand without them exits 1 here; Phase 9 runs the step only when `Build.Reason` is `PullRequest` (owner decision 2026-11-26).
 **Input from Phase 2 UAT (2026-11-23)**: an offline run of the Phase 1 tracer on three merged PRs of a private target clone showed that reading the base side from git objects fails silently on a partial (`blob:none`) clone: base files come back `object-missing`, and their types then show as `added` instead of `modified`. Product-owner direction: git only establishes what to compare (branch against target branch); extraction runs on the code of the branch and of the target, two checked-out trees, and a compare step highlights the differences. Criterion 1 above already takes this route. A file that cannot be read on one side must never turn its types into `added`. The pipeline checkout must also fetch enough history for the merge-base (Azure DevOps fetches shallow by default).
-**Plans**: 14/14 plans executed: 9 in 5 waves (03-02 has a blocking contract-review checkpoint), plus 4 gap-closure plans from 03-UAT.md in 3 waves; 1 more gap-closure plan (03-14) from code review WR-06 planned
+**Plans**: 14/14 plans executed: 9 in 5 waves (03-02 has a blocking contract-review checkpoint), plus 4 gap-closure plans from 03-UAT.md in 3 waves; 1 gap-closure plan (03-14) from code review WR-06
 
 Plans:
 **Wave 1**
