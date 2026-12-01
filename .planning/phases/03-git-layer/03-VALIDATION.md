@@ -41,7 +41,7 @@ Rules carried from research: any test class that calls `CliApp.Run` or the real 
 
 ## Per-Task Verification Map
 
-Filled in by the planner; statuses set by /gsd-validate-phase on 2026-11-30 from the merged full-suite run (1346 passed, 0 failed, HEAD 48006f0) and the verifier's Category=Git run (364 passed). Requirement-to-test map from research:
+Filled in by the planner; statuses set by /gsd-validate-phase on 2026-11-30 from the merged full-suite run (1346 passed, 0 failed, HEAD 48006f0) and the verifier's Category=Git run (364 passed). Gap-closure rows (03-10 to 03-13) added from 03-13's full-suite run. Requirement-to-test map from research:
 
 | Req / Criterion | Behaviour | Plan / Task | Test Type | Automated Command | File Exists | Status |
 |-----------------|-----------|-------------|-----------|-------------------|-------------|--------|
@@ -60,6 +60,10 @@ Filled in by the planner; statuses set by /gsd-validate-phase on 2026-11-30 from
 | D-05/D-06 | temp root inside analysed repo, vdiff repo or through a link is refused | 03-01 T2, 03-08 T1 | integration | `--filter "FullyQualifiedName~TreeLocationTests\|FullyQualifiedName~PrAnalysisTests"` | ✅ | ✅ green |
 | Security | hostile tree (`..`, `.git`, reserved names, collisions, non-UTF-8) exports nothing outside the root | 03-05 T1 | unit + integration | `--filter "FullyQualifiedName~PathRulesTests\|FullyQualifiedName~TreeExportTests"` | ✅ | ✅ green |
 | D-08 | tiered total and file-count limits, deterministic skips, out-of-scope count line | 03-05 T2 | unit + integration | `--filter "FullyQualifiedName~ExportPlanTests\|FullyQualifiedName~TreeExportTests"` | ✅ | ✅ green |
+| R-01 / SC1 (D-17 amended) | an absent Build.SourceVersion merge commit falls back to `origin/<target>`; no origin ref exits 1 with the no-tip message; a shallow clone exits 1 with the `fetchDepth: 0` message; a shadowed abbreviation still fails | 03-10 T1, T2 | integration | `--filter "FullyQualifiedName~PrAnalysisTests\|FullyQualifiedName~MergeBaseTests"` | ✅ | ✅ green |
+| D-16 / R-04 | each mode owns `--out` (no stale `skip.json` after a full run, no stale run files after a skip); planted links lose only their entry; a failed run leaves `--out` untouched | 03-11 T1, T2 | integration | `--filter "FullyQualifiedName~PrSkipTests"` | ✅ | ✅ green |
+| R-01 / D-15 | the target branch is judged by git's branch-name rules in one validator; the origin fallback resolves non-plain and non-ASCII names; a git-illegal name fails closed without echoing it | 03-12 T1, T2 | unit + integration | `--filter "FullyQualifiedName~PrContextTests\|FullyQualifiedName~MergeBaseTests\|FullyQualifiedName~PrAnalysisTests"` | ✅ | ✅ green |
+| WR-05 | every git child starts from an absolute path taken from PATH's fully qualified entries; source guard on the call sites | 03-13 T1 | unit | `--filter "FullyQualifiedName~GitExecutableTests"` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
