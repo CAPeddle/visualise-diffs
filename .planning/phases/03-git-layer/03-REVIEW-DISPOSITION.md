@@ -9,7 +9,7 @@ findings:
     title: "`WriteFile` turns any I/O error (disk full, sharing violation) into a quiet `path-invalid-on-os` skip"
   - id: WR-06
     severity: warning
-    disposition: open
+    disposition: fixed
     title: "`TryResolveCommit` maps every non-zero git exit to \"no such commit\", so a git failure silently switches the merge-commit path to the `origin/<target>` fallback"
   - id: IN-03
     severity: info
@@ -45,7 +45,7 @@ findings:
   - id: IN-02
     severity: info
     disposition: open
-open: 10
+open: 9
 total: 11
 recorded: 2026-12-01T05:59:00.114Z
 ---
@@ -55,7 +55,7 @@ recorded: 2026-12-01T05:59:00.114Z
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
 | WR-02 | warning | deferred | `WriteFile` turns any I/O error (disk full, sharing violation) into a quiet `path-invalid-on-os` skip. Owner 2026-11-30 (03-UAT.md test 13): matches 03-05 truth 2 as written; see 03-UAT.md Deferred Follow-Ups (test 13), let disk-full fail the run in a later hardening pass. |
-| WR-06 | warning | open | - |
+| WR-06 | warning | fixed | fixed by 03-14: only rev-parse exit 1 counts as an absent commit; any other exit fails the run with git's message (T-03-30 closed) |
 | IN-03 | info | open | - |
 | IN-04 | info | open | - |
 | IN-05 | info | open | - |

@@ -148,17 +148,31 @@ public sealed partial class GitObjectReader
     }
 
     /// <summary>
-    /// Resolves a validated hexadecimal id to the full commit id, or null when git finds no commit for it
-    /// ("no such commit in this repository"). It does not ask <see cref="IsShallow"/>: the caller decides what
-    /// an absent commit means. Malformed input, output that is not a full id and an abbreviation shadowed by a
-    /// branch or tag still throw (T-01-31, T-03-30).
+    /// Resolves a validated hexadecimal id to the full commit id, or null when git says the id names no commit,
+    /// which <c>rev-parse --verify --quiet</c> reports with exit 1 (an absent id, a blob or tree id, a commit
+    /// beyond a shallow cut-off). It does not ask <see cref="IsShallow"/>: the caller decides what an absent
+    /// commit means. Any other exit is a git failure (a corrupt object, an unreadable or invalid repository, an
+    /// ownership refusal) and throws with git's message, so a broken repository is never mistaken for an absent
+    /// commit (review WR-06, T-03-30). Malformed input, output that is not a full id and an abbreviation shadowed
+    /// by a branch or tag still throw (T-01-31, T-03-30).
     /// </summary>
     public string? TryResolveCommit(string hex)
     {
         ValidateCommitInput(hex);
         var result = Run(ResolveCommitArguments(_repoPath, hex), SmallLimits);
+        if (result.ExitCode == 1)
+        {
+            // --verify --quiet: "not a valid object name".
+            return null;
+        }
+
+        if (result.ExitCode != 0)
+        {
+            throw Failure("rev-parse", result);
+        }
+
         var full = result.StdoutText.Trim();
-        if (result.ExitCode != 0 || full.Length == 0)
+        if (full.Length == 0)
         {
             return null;
         }
@@ -180,7 +194,7 @@ public sealed partial class GitObjectReader
     /// <summary>
     /// Resolves a validated hexadecimal id to the full commit id. A branch or tag named like
     /// an abbreviation would otherwise win over the commit, so the full id must start with
-    /// the input (T-01-31).
+    /// the input (T-01-31). A git failure surfaces as git's message through <see cref="TryResolveCommit"/>.
     /// </summary>
     public string ResolveCommit(string hex) =>
         // In a shallow clone the commit may simply be beyond the cut-off: say so and name the fix.

@@ -348,6 +348,34 @@ public class PrAnalysisTests
     }
 
     [Fact]
+    public void A_merge_commit_that_git_cannot_read_fails_the_run_with_gits_message_and_does_not_fall_back_to_the_origin_ref()
+    {
+        using var repo = new SyntheticRepo();
+        var pr = BuildPrHistory(repo, advanceMain: true);
+        // A second merge commit that no ref names: the checkout (HEAD stays on pr.Merge) and every ref stay readable.
+        var tree = repo.Git("rev-parse", pr.Merge + "^{tree}").Trim();
+        var unreadable = repo.CommitTree(tree, "a merge commit git cannot read", pr.TargetTip, pr.Source);
+        Assert.NotEqual(pr.Merge, unreadable);
+        repo.UpdateRef("refs/remotes/origin/main", pr.TargetTip);
+        repo.CorruptLooseObject(unreadable);
+        var sandbox = NewSandbox(repo);
+        var before = RepoSnapshot.Take(repo.Root, repo.OutDir);
+        var variables = PrVariables(pr, sandbox);
+        variables[PrContext.SourceVersionVariable] = unreadable;
+
+        var exit = RunPr(repo, repo.RepoDir, variables, out var stdout, out var stderr);
+
+        Assert.Equal(1, exit);
+        Assert.Equal("", stdout);
+        Assert.StartsWith("vdiff: git rev-parse failed (exit 128): ", stderr);
+        Assert.Contains("fatal:", stderr);
+        Assert.DoesNotContain(ComparisonResolver.NoTargetTipMessage, stderr);
+        Assert.Empty(Directory.GetFileSystemEntries(repo.OutDir));
+        Assert.Empty(Directory.GetFileSystemEntries(sandbox));
+        Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
+    }
+
+    [Fact]
     public void A_pull_request_into_a_target_branch_with_a_plus_in_its_name_runs_through_the_merge_commit()
     {
         using var repo = new SyntheticRepo();

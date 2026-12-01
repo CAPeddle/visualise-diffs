@@ -1,9 +1,9 @@
 ---
 phase: "3"
 slug: "git-layer"
-status: open
+status: verified
 # threats_open = count of OPEN threats at or above workflow.security_block_on severity (the blocking gate)
-threats_open: 1
+threats_open: 0
 asvs_level: 1
 created: "2026-12-01"
 ---
@@ -80,7 +80,7 @@ created: "2026-12-01"
 | T-03-27 | Elevation of privilege | lookup failure treated as not-draft | high | mitigate | Only 200 + JSON + matching id + boolean/absent `isDraft` continue; else exit 1 (`AdoPullRequestClient.cs:87-151`; `DraftLookupTests.cs:235`) | closed |
 | T-03-28 | Denial of service | slow or huge response | low | mitigate | 30-second timeout, 2 MiB cap, no retry (`AdoPullRequestClient.cs:26,29,77-78,115-118`) | closed |
 | T-03-29 | Information disclosure | token left in the process environment | medium | mitigate | Read once and cleared before the first child; `ChildEnvironment` strips it again (`CliApp.cs:125-139`; `DraftLookupTests.cs:329-365`) | closed |
-| T-03-30 | Tampering | ComparisonResolver / TryResolveCommit | high | mitigate | Planned: only "no commit found" becomes optional. **Not met:** `GitObjectReader.cs:161` returns null on *any* non-zero exit (and drops stderr), so a fatal git error (exit 128) is treated as an absent merge commit and the base silently switches to `origin/<target>` (code review WR-06, confirmed 2026-12-01). Validation, `--end-of-options`, `^{commit}` and the shadowed-abbreviation throw are in place. Fix: null only on exit 1, otherwise throw. | open |
+| T-03-30 | Tampering | ComparisonResolver / TryResolveCommit | high | mitigate | Only `rev-parse --verify --quiet` exit 1 (not a valid object name) or empty output is an absent commit; any other exit throws `Failure("rev-parse", result)` and the run exits 1 with git's message, never the origin fallback (`GitObjectReader.cs:159-192`, `ComparisonResolver.cs:54`; `PrAnalysisTests.A_merge_commit_that_git_cannot_read_fails_the_run_with_gits_message_and_does_not_fall_back_to_the_origin_ref`, `MergeBaseTests.A_merge_commit_git_cannot_read_fails_with_gits_message_even_with_an_origin_ref`, three `GitObjectReaderTests.TryResolveCommit_*` facts). Validation, `--end-of-options`, `^{commit}` and the shadowed-abbreviation throw unchanged. Reopened on code review WR-06, closed by plan 03-14. | closed |
 | T-03-31 | Tampering | comparison base when the merge commit is absent | medium | accept | Base follows `origin/<target>`, not pinned across re-runs (AR-03-01) | closed |
 | T-03-32 | Tampering | OutputWriter.RemoveIfPresent | medium | mitigate | Fixed names only, inside the held directory; `File.Delete` never follows a link; a directory at a fixed name → exit 1 (`OutputWriter.cs:15-24,80-121`, `CliApp.cs:220-222,279-286`; `PrSkipTests.cs:154`) | closed |
 | T-03-33 | Repudiation | stale skip.json read by a consumer | medium | mitigate | Each mode removes the other mode's files; exit-1 residual documented (AR-03-04) (`OutputWriter.cs:75-78,89,115-118`; `PrSkipTests.cs:131,202`) | closed |
@@ -88,6 +88,7 @@ created: "2026-12-01"
 | T-03-35 | Information disclosure | messages naming the target branch | medium | mitigate | Messages name the variable, not the value (`PrContext.cs:105-108,211-212`, `GitObjectReader.cs:333`; `PrContextTests.cs:145`) | closed |
 | T-03-36 | Elevation of privilege | GitCommand.Executable | high | mitigate | git resolved once from PATH's fully qualified entries, skipping empty, relative, `.` and current-directory entries; every `src` call site uses `GitCommand.Start` (`BoundedProcess.cs:357-433`; `GitExecutableTests.cs:43-83,145-183`) | closed |
 | T-03-37 | Elevation of privilege | PATH itself | low | accept | PATH is set by the agent or operator, not the PR (AR-03-02) | closed |
+| T-03-38 | Information disclosure | GitObjectReader.Failure text on the merge-commit lookup | low | accept | git's stderr tail in the exit-1 line can name the repository path or an object id (AR-03-06) | closed |
 | T-03-SC | Tampering | npm/pip/cargo/NuGet installs (03-01 to 03-13) | low | accept | No plan installs a package (AR-03-03) | closed |
 
 *Status: open · closed · open — below high threshold (non-blocking)*
@@ -105,6 +106,7 @@ created: "2026-12-01"
 | AR-03-03 | T-03-SC | No Phase 03 plan installs a package; no `*.csproj` package reference changed in Phase 03. | plans 03-01 to 03-13 threat registers | 2026-11-30 |
 | AR-03-04 | T-03-33 (residual) | A run that exits 1 leaves `--out` untouched (T-01-28), so a stale `skip.json` can survive a failed run. Consumers read the exit code first and `skip.json` only on exit 0 (`OutputWriter.cs:75-78`, `03-11-SUMMARY.md`). | plan 03-11 | 2026-11-30 |
 | AR-03-05 | T-03-15 (amendment) | NFC/NFD spellings of one name are not detected at plan time (D-26; `Normalize(FormC)` is a no-op under InvariantGlobalization). `CreateNew` prevents overwrite; the second write is reported as `path-invalid-on-os`. | owner (D-26) | 2026-11-27 |
+| AR-03-06 | T-03-38 | git's stderr tail (at most 500 characters, C locale) in the exit-1 line can carry the repository path or an object id into the job log. It is the same Failure text IsShallow, ParentsOf, MergeBases and Locate already print; the job log already shows Build.SourceVersion and the checkout path; nothing reaches --out or a committed file. | plan 03-14 threat register | 2026-12-01 |
 
 *Accepted risks do not resurface in future audit runs.*
 
@@ -116,8 +118,9 @@ created: "2026-12-01"
 |------------|---------------|--------|------|--------|
 | 2026-12-01 | 38 | 38 | 0 | gsd-security-auditor (sonnet), via /gsd-execute-phase 03 verify:post |
 | 2026-12-01 | 38 | 37 | 1 | orchestrator correction: T-03-30 reopened on code review WR-06 (`TryResolveCommit` nulls every non-zero exit) |
+| 2026-12-01 | 39 | 39 | 0 | plan 03-14 executor: T-03-30 closed on the WR-06 fix (exit 1 only is an absent commit; any other exit fails with git's message); T-03-38 added and accepted |
 
-Notes: all thirteen SUMMARY `## Threat Flags` sections read "None". Out of scope and not PR-job code: `scripts/trace-run.ps1:144` and test helpers start git by bare name (the 03-13 source guard covers `src/` only, as planned). Review findings IN-01..IN-07 and deferred WR-02 are not register threats.
+Notes: all thirteen SUMMARY `## Threat Flags` sections read "None". Out of scope and not PR-job code: `scripts/trace-run.ps1:144` and test helpers start git by bare name (the 03-13 source guard covers `src/` only, as planned). Review findings IN-01..IN-07 and deferred WR-02 are not register threats. T-03-30 was re-verified and T-03-38 added by plan 03-14 (code review WR-06).
 
 ---
 
@@ -125,7 +128,7 @@ Notes: all thirteen SUMMARY `## Threat Flags` sections read "None". Out of scope
 
 - [x] All threats have a disposition (mitigate / accept / transfer)
 - [x] Accepted risks documented in Accepted Risks Log
-- [ ] `threats_open: 0` confirmed (T-03-30 open)
-- [ ] `status: verified` set in frontmatter
+- [x] `threats_open: 0` confirmed (T-03-30 closed)
+- [x] `status: verified` set in frontmatter
 
-**Approval:** pending — T-03-30 open (WR-06)
+**Approval:** verified 2026-12-01; T-03-30 closed by plan 03-14 (code review WR-06), threats_open: 0

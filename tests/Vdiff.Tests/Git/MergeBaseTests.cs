@@ -332,6 +332,26 @@ public class MergeBaseTests
     }
 
     [Fact]
+    public void A_merge_commit_git_cannot_read_fails_with_gits_message_even_with_an_origin_ref()
+    {
+        using var repo = new SyntheticRepo();
+        var (branchPoint, source, tip, merge) = BuildMerge(repo);
+        var tree = repo.Git("rev-parse", merge + "^{tree}").Trim();
+        var unreadable = repo.CommitTree(tree, "an unreadable merge", tip, source);
+        repo.UpdateRef("refs/remotes/origin/main", tip);
+        repo.CorruptLooseObject(unreadable);
+        var reader = new GitObjectReader(repo.RepoDir);
+
+        var error = Assert.Throws<VdiffException>(
+            () => ComparisonResolver.ResolvePullRequest(reader, source, unreadable, Main));
+
+        Assert.StartsWith("git rev-parse failed (exit 128)", error.Message);
+        Assert.NotEqual(ComparisonResolver.NoTargetTipMessage, error.Message);
+        // Only the unreadable object fails: the real merge commit still resolves with the same reader.
+        Assert.Equal(new Comparison(branchPoint, source, tip, null), ComparisonResolver.ResolvePullRequest(reader, source, merge, Main));
+    }
+
+    [Fact]
     public void A_merge_commit_that_is_absent_without_an_origin_ref_is_refused_with_the_no_target_tip_message()
     {
         using var repo = new SyntheticRepo();

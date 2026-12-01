@@ -197,6 +197,25 @@ public sealed class SyntheticRepo : IDisposable
         RunGit(directory, ["cat-file", "-e", oid], null).ExitCode == 0;
 
     /// <summary>
+    /// Damages one loose object so that git fails to read it with exit 128 (<c>fatal: loose object ... is corrupt</c>),
+    /// the fixture for review WR-06: a git failure that is not an absent object. The file is replaced by bytes that are
+    /// not a zlib stream. A packed object cannot be damaged this way, so a missing loose file throws.
+    /// </summary>
+    public void CorruptLooseObject(string oid)
+    {
+        var path = Path.Combine(RepoDir, ".git", "objects", oid[..2], oid[2..]);
+        if (!File.Exists(path))
+        {
+            throw new InvalidOperationException("no loose object file for " + oid);
+        }
+
+        // Loose objects are read-only (mode 0444 on Linux, the read-only attribute on Windows).
+        File.SetAttributes(path, FileAttributes.Normal);
+        File.Delete(path);
+        File.WriteAllBytes(path, Encoding.ASCII.GetBytes("not a zlib stream"));
+    }
+
+    /// <summary>
     /// A bare clone of the work tree through a <c>file://</c> address (a plain local path would ignore
     /// the filter), at <c>Root/&lt;name&gt;</c>. <paramref name="filter"/> such as <c>blob:none</c> makes it
     /// partial. The server side of the filter needs <c>uploadpack.allowFilter</c>, which goes into the
