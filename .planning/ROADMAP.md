@@ -166,7 +166,7 @@ Plans:
   2. The tool lists changed files, finds rename pairs with a similarity score, and maps diff hunks to source spans; unit tests on a scripted repo pass.
   3. A draft PR and a PR from a fork are each skipped: no thread is posted and the run exits 0. This holds for PR-triggered builds that carry the PR variables. A pipeline run queued by hand without them exits 1 here; Phase 9 runs the step only when `Build.Reason` is `PullRequest` (owner decision 2026-11-26).
 **Input from Phase 2 UAT (2026-11-23)**: an offline run of the Phase 1 tracer on three merged PRs of a private target clone showed that reading the base side from git objects fails silently on a partial (`blob:none`) clone: base files come back `object-missing`, and their types then show as `added` instead of `modified`. Product-owner direction: git only establishes what to compare (branch against target branch); extraction runs on the code of the branch and of the target, two checked-out trees, and a compare step highlights the differences. Criterion 1 above already takes this route. A file that cannot be read on one side must never turn its types into `added`. The pipeline checkout must also fetch enough history for the merge-base (Azure DevOps fetches shallow by default).
-**Plans**: 13/13 plans executed: 9 in 5 waves (03-02 has a blocking contract-review checkpoint), plus 4 gap-closure plans from 03-UAT.md in 3 waves
+**Plans**: 13/14 plans executed: 9 in 5 waves (03-02 has a blocking contract-review checkpoint), plus 4 gap-closure plans from 03-UAT.md in 3 waves; 1 more gap-closure plan (03-14) from code review WR-06 planned
 
 Plans:
 **Wave 1**
@@ -193,6 +193,9 @@ Plans:
 - [x] 03-11-PLAN.md — Gap closure: each output mode owns `--out`: a full run removes a stale `skip.json`, a skip removes the six run files (G-03-12, review WR-01)
 - [x] 03-12-PLAN.md — Gap closure: target branch judged by git's branch-name rules in one validator (G-03-13, review WR-04)
 - [x] 03-13-PLAN.md — Gap closure: git started by an absolute path from PATH; review disposition WR-01 to WR-05 and validation rows recorded (G-03-13, review WR-05)
+
+**Gap closure 2** *(from code review WR-06 in 03-REVIEW.md, which reopened T-03-30 in 03-SECURITY.md; one plan, wave 1)*
+- [ ] 03-14-PLAN.md — Gap closure: `TryResolveCommit` treats only rev-parse exit 1 as an absent commit; any other git failure exits 1 with git's message instead of falling back to `origin/<target>`; WR-06 recorded fixed, T-03-30 closed (review WR-06, R-01)
 
 ### Phase 4: Extractors
 **Goal**: Every in-scope language is extracted into `vdiff-model/v1` for both commits, and each file and language states honestly how it was extracted.
