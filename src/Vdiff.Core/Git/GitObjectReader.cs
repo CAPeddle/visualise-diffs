@@ -87,7 +87,7 @@ public sealed partial class GitObjectReader
     public GitObjectReader(string repoPath)
     {
         _repoPath = repoPath ?? throw new ArgumentNullException(nameof(repoPath));
-        var result = BoundedProcess.Run("git", VersionArguments(), SmallLimits, null, GitCommand.BuildEnvironment());
+        var result = GitCommand.Start(VersionArguments(), SmallLimits);
         if (result.ExitCode != 0)
         {
             throw new VdiffException("'git --version' failed; is git installed and on the PATH?");
@@ -673,7 +673,7 @@ public sealed partial class GitObjectReader
     // ---- helpers ----
 
     ProcessResult Run(IReadOnlyList<string> args, ProcessLimits limits, byte[]? stdin = null) =>
-        BoundedProcess.Run("git", args, limits, stdin, GitCommand.BuildEnvironment());
+        GitCommand.Start(args, limits, stdin);
 
     static VdiffException Failure(string what, ProcessResult result)
     {

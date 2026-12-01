@@ -184,7 +184,7 @@ public sealed class TreeExporter
     public TreeListing List(string commitOid)
     {
         var limits = new ProcessLimits(TimeSpan.FromMinutes(5), MaxListingBytes, 256 * 1024);
-        var result = BoundedProcess.Run("git", ListTreeArguments(_repoPath, commitOid), limits, null, GitCommand.BuildEnvironment());
+        var result = GitCommand.Start(ListTreeArguments(_repoPath, commitOid), limits);
         if (result.ExitCode != 0)
         {
             throw new VdiffException(IncompleteCloneMessage);
@@ -435,8 +435,7 @@ public sealed class TreeExporter
         var input = Encoding.ASCII.GetBytes(string.Concat(ids.Select(id => id + "\n")));
         var processLimits = new ProcessLimits(
             TimeSpan.FromMinutes(5), content + ids.Count * (long)PerObjectOutputOverhead + 4096, 256 * 1024);
-        var batch = BoundedProcess.Run(
-            "git", GitObjectReader.CatFileBatchArguments(_repoPath), processLimits, input, GitCommand.BuildEnvironment());
+        var batch = GitCommand.Start(GitObjectReader.CatFileBatchArguments(_repoPath), processLimits, input);
         if (batch.ExitCode != 0)
         {
             var tail = batch.StderrTail.Trim();

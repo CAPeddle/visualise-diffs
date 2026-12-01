@@ -9,13 +9,15 @@ counts: {critical: 0, warning: 5, info: 7}
 
 One row per finding in 03-REVIEW.md. Default disposition is `open` until the owner triages it.
 
+Owner triage of the five warnings: 2026-11-30, 03-UAT.md tests 11 to 13; the info findings are not yet triaged.
+
 | Finding | Severity | Disposition | Note |
 |---------|----------|-------------|------|
-| WR-01 | warning | open | A reused `--out` leaves stale `skip.json` or stale run outputs beside the new result |
-| WR-02 | warning | open | `WriteFile` turns any I/O error (disk full, sharing violation) into a quiet `path-invalid-on-os` skip |
-| WR-03 | warning | open | A merge commit that is missing from the clone aborts the run instead of using the documented `origin/<target>` fallback |
-| WR-04 | warning | open | Target-branch validation rejects legal branch names, and a rejection is fatal even when the name is never used |
-| WR-05 | warning | open | On Windows, `git` is started by bare name, so `CreateProcess` probes the current directory before `PATH` |
+| WR-01 | warning | fixed by 03-11 | A reused `--out` leaves stale `skip.json` or stale run outputs beside the new result. Owner 2026-11-30 (03-UAT.md test 12, gap G-03-12): each mode owns the directory. |
+| WR-02 | warning | deferred | `WriteFile` turns any I/O error (disk full, sharing violation) into a quiet `path-invalid-on-os` skip. Owner 2026-11-30 (03-UAT.md test 13): matches 03-05 truth 2 as written; see 03-UAT.md Deferred Follow-Ups (test 13), let disk-full fail the run in a later hardening pass. |
+| WR-03 | warning | fixed by 03-10 | A merge commit that is missing from the clone aborts the run instead of using the documented `origin/<target>` fallback. Owner 2026-11-30 (03-UAT.md test 11, gap G-03-11): an absent merge commit falls back to origin/<target>; D-17 amended. |
+| WR-04 | warning | fixed by 03-12 | Target-branch validation rejects legal branch names, and a rejection is fatal even when the name is never used. Owner 2026-11-30 (03-UAT.md test 13, gap G-03-13): git's branch-name rules, one validator. |
+| WR-05 | warning | fixed by 03-13 | On Windows, `git` is started by bare name, so `CreateProcess` probes the current directory before `PATH`. Owner 2026-11-30 (03-UAT.md test 13, gap G-03-13): git started by an absolute path from PATH. |
 | IN-01 | info | open | Invisible characters are typed literally into the source of the `.git` alias check |
 | IN-02 | info | open | The Windows reserved-name list is incomplete |
 | IN-03 | info | open | `BoundedProcess.Run` inherits the full environment, including the token, when `env` is omitted |

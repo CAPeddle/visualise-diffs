@@ -32,7 +32,8 @@ public static class BoundedProcess
         ProcessLimits limits,
         byte[]? stdin = null,
         IReadOnlyDictionary<string, string?>? env = null,
-        string? workingDirectory = null)
+        string? workingDirectory = null,
+        string? displayName = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -65,14 +66,15 @@ public static class BoundedProcess
             }
         }
 
+        var shown = displayName ?? file;
         SysProcess process;
         try
         {
-            process = SysProcess.Start(psi) ?? throw new VdiffException($"could not start '{file}'");
+            process = SysProcess.Start(psi) ?? throw new VdiffException($"could not start '{shown}'");
         }
         catch (Win32Exception e)
         {
-            throw new VdiffException($"could not start '{file}': {e.Message}", e);
+            throw new VdiffException($"could not start '{shown}': {e.Message}", e);
         }
 
         using (process)
@@ -105,13 +107,13 @@ public static class BoundedProcess
             if (timedOut)
             {
                 throw new VdiffException(
-                    $"'{file}' exceeded the time limit of {limits.Timeout.TotalSeconds:0.##} s and was stopped" + Suffix(tail));
+                    $"'{shown}' exceeded the time limit of {limits.Timeout.TotalSeconds:0.##} s and was stopped" + Suffix(tail));
             }
 
             if (Volatile.Read(ref overflow) != 0)
             {
                 throw new VdiffException(
-                    $"'{file}' wrote more than {limits.MaxStdoutBytes} bytes to stdout and was stopped" + Suffix(tail));
+                    $"'{shown}' wrote more than {limits.MaxStdoutBytes} bytes to stdout and was stopped" + Suffix(tail));
             }
 
             return new ProcessResult(process.ExitCode, stdoutBuffer.ToArray(), tail);
@@ -295,6 +297,9 @@ public static class ChildEnvironment
 /// configured fsmonitor (which can execute a command or start a daemon that writes into
 /// .git, T-01-30) or refresh the index. Production code never sets GIT_CONFIG_NOSYSTEM or
 /// GIT_CONFIG_GLOBAL: the machine's global configuration may carry safe.directory entries.
+/// Git is started by the absolute path resolved from the fully qualified entries of PATH, never
+/// by its bare name, so a git file in the current directory, which in a pull-request build is the
+/// pull request's checkout, is never started (review WR-05).
 /// </summary>
 public static class GitCommand
 {
@@ -341,7 +346,92 @@ public static class GitCommand
         return env;
     }
 
-    /// <summary>Runs git against a repository through <see cref="BoundedProcess"/>.</summary>
+    /// <summary>Runs git against a repository through <see cref="Start"/>.</summary>
     public static ProcessResult Run(string repoPath, IEnumerable<string> verbArguments, ProcessLimits limits, byte[]? stdin = null) =>
-        BoundedProcess.Run("git", Build(repoPath, verbArguments), limits, stdin, BuildEnvironment());
+        Start(Build(repoPath, verbArguments), limits, stdin);
+
+    /// <summary>Shown when PATH holds no usable git; the current directory is never searched.</summary>
+    public const string GitNotFoundMessage =
+        "git was not found in any absolute directory on the PATH; vdiff never starts git from the current directory";
+
+    static readonly Lazy<string> ResolvedExecutable = new(
+        () => FindExecutable(Environment.GetEnvironmentVariable("PATH"), Directory.GetCurrentDirectory(), IsExecutableFile)
+              ?? throw new VdiffException(GitNotFoundMessage),
+        LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>
+    /// The absolute path of the git every child is started from, resolved once from the process's
+    /// PATH. Throws a <see cref="VdiffException"/> carrying <see cref="GitNotFoundMessage"/> when
+    /// PATH holds no usable git.
+    /// </summary>
+    public static string Executable => ResolvedExecutable.Value;
+
+    /// <summary>
+    /// The first git in the fully qualified entries of <paramref name="pathValue"/>, or null. An
+    /// empty entry, a relative entry (which covers <c>.</c>) and an entry equal to
+    /// <paramref name="currentDirectory"/> are skipped, and the probe is only ever asked about a
+    /// fully qualified path, so the current directory is never searched.
+    /// </summary>
+    internal static string? FindExecutable(string? pathValue, string currentDirectory, Func<string, bool> isExecutableFile)
+    {
+        if (string.IsNullOrEmpty(pathValue))
+        {
+            return null;
+        }
+
+        var windows = OperatingSystem.IsWindows();
+        var name = windows ? "git.exe" : "git";
+        var comparison = windows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var current = Path.TrimEndingDirectorySeparator(Path.GetFullPath(currentDirectory));
+
+        foreach (var raw in pathValue.Split(Path.PathSeparator))
+        {
+            var entry = windows ? Unquote(raw.Trim()) : raw;
+            if (entry.Length == 0 || !Path.IsPathFullyQualified(entry))
+            {
+                continue;
+            }
+
+            if (string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(entry)), current, comparison))
+            {
+                continue;
+            }
+
+            var candidate = Path.GetFullPath(Path.Join(entry, name));
+            if (isExecutableFile(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>An existing file; off Windows also one with an execute bit, as execvp would run it.</summary>
+    internal static bool IsExecutableFile(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return true;
+        }
+
+        const UnixFileMode anyExecute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        return (File.GetUnixFileMode(path) & anyExecute) != 0;
+    }
+
+    /// <summary>
+    /// Runs git, started from <see cref="Executable"/> and never by its bare name, with the
+    /// <see cref="BuildEnvironment"/> environment. Messages name the program <c>git</c>, not its
+    /// install path.
+    /// </summary>
+    public static ProcessResult Start(IReadOnlyList<string> arguments, ProcessLimits limits, byte[]? stdin = null) =>
+        BoundedProcess.Run(Executable, arguments, limits, stdin, BuildEnvironment(), displayName: "git");
+
+    static string Unquote(string entry) =>
+        entry.Length >= 2 && entry[0] == '"' && entry[^1] == '"' ? entry[1..^1] : entry;
 }
