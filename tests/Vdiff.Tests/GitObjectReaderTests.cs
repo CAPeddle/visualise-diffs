@@ -104,6 +104,73 @@ public class GitObjectReaderTests
         Assert.Equal(first, reader.ResolveCommit(first));
     }
 
+    // ---- TryResolveCommit: only rev-parse exit 1 is "no such commit" (review WR-06, T-03-30) ----
+
+    const string AbsentCommit = Vdiff.Tests.Ado.PrAnalysisTests.AbsentCommit;
+
+    [Fact]
+    public void TryResolveCommit_returns_null_only_when_git_finds_no_commit()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.h", "x\n");
+        var id = repo.Commit("one");
+        Assert.False(repo.HasObject(repo.RepoDir, AbsentCommit));
+        var reader = new GitObjectReader(repo.RepoDir);
+
+        // rev-parse --verify --quiet exits 1 for each of these: an absent id, an absent abbreviation, a blob id peeled to a commit.
+        Assert.Null(reader.TryResolveCommit(AbsentCommit));
+        Assert.Null(reader.TryResolveCommit("deadbeefdeadbeef"));
+        Assert.Null(reader.TryResolveCommit(BlobId(repo, "a.h")));
+
+        var error = Assert.Throws<VdiffException>(() => reader.ResolveCommit(AbsentCommit));
+        Assert.Equal("the commit id does not name a commit in this repository", error.Message);
+        Assert.Equal(id, reader.TryResolveCommit(id));
+    }
+
+    [Fact]
+    public void TryResolveCommit_and_ResolveCommit_throw_gits_message_for_a_corrupt_commit_object()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.h", "x\n");
+        var head = repo.Commit("one");
+        var tree = repo.Git("rev-parse", head + "^{tree}").Trim();
+        var broken = repo.CommitTree(tree, "a commit git cannot read", head);
+        repo.CorruptLooseObject(broken);
+        var reader = new GitObjectReader(repo.RepoDir);
+
+        foreach (var error in new[]
+        {
+            Assert.Throws<VdiffException>(() => reader.TryResolveCommit(broken)),
+            Assert.Throws<VdiffException>(() => reader.TryResolveCommit(broken[..7])),
+            Assert.Throws<VdiffException>(() => reader.ResolveCommit(broken)),
+        })
+        {
+            Assert.StartsWith("git rev-parse failed (exit 128)", error.Message);
+            Assert.Contains("fatal:", error.Message);
+        }
+
+        var resolve = Assert.Throws<VdiffException>(() => reader.ResolveCommit(broken));
+        Assert.NotEqual("the commit id does not name a commit in this repository", resolve.Message);
+        Assert.NotEqual(GitObjectReader.ShallowCloneMessage, resolve.Message);
+    }
+
+    [Fact]
+    public void TryResolveCommit_throws_gits_message_in_a_directory_that_is_not_a_repository()
+    {
+        using var repo = new SyntheticRepo();
+        var directory = Path.Combine(repo.Root, "not-a-repository");
+        Directory.CreateDirectory(directory);
+        // A .git file stops git's upward search, so the result does not depend on the directories above Root.
+        var missing = Path.Combine(repo.Root, "no-such-git-directory");
+        Assert.False(Directory.Exists(missing));
+        File.WriteAllText(Path.Combine(directory, ".git"), "gitdir: " + missing + "\n");
+        var reader = new GitObjectReader(directory);
+
+        var error = Assert.Throws<VdiffException>(() => reader.TryResolveCommit(AbsentCommit));
+
+        Assert.StartsWith("git rev-parse failed (exit 128)", error.Message);
+    }
+
     // ---- shallow clones and the incomplete-clone messages (D-09, D-10) ----
 
     [Fact]
