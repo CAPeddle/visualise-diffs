@@ -1,9 +1,9 @@
 ---
 phase: "3"
 slug: "git-layer"
-status: verified
+status: open
 # threats_open = count of OPEN threats at or above workflow.security_block_on severity (the blocking gate)
-threats_open: 0
+threats_open: 1
 asvs_level: 1
 created: "2026-12-01"
 ---
@@ -80,7 +80,7 @@ created: "2026-12-01"
 | T-03-27 | Elevation of privilege | lookup failure treated as not-draft | high | mitigate | Only 200 + JSON + matching id + boolean/absent `isDraft` continue; else exit 1 (`AdoPullRequestClient.cs:87-151`; `DraftLookupTests.cs:235`) | closed |
 | T-03-28 | Denial of service | slow or huge response | low | mitigate | 30-second timeout, 2 MiB cap, no retry (`AdoPullRequestClient.cs:26,29,77-78,115-118`) | closed |
 | T-03-29 | Information disclosure | token left in the process environment | medium | mitigate | Read once and cleared before the first child; `ChildEnvironment` strips it again (`CliApp.cs:125-139`; `DraftLookupTests.cs:329-365`) | closed |
-| T-03-30 | Tampering | ComparisonResolver / TryResolveCommit | high | mitigate | Only "no commit found" becomes optional; validation, `--end-of-options` and `^{commit}` unchanged; shadowed abbreviation still throws (`GitObjectReader.cs:103-107,156-178`; `MergeBaseTests.cs`) | closed |
+| T-03-30 | Tampering | ComparisonResolver / TryResolveCommit | high | mitigate | Planned: only "no commit found" becomes optional. **Not met:** `GitObjectReader.cs:161` returns null on *any* non-zero exit (and drops stderr), so a fatal git error (exit 128) is treated as an absent merge commit and the base silently switches to `origin/<target>` (code review WR-06, confirmed 2026-12-01). Validation, `--end-of-options`, `^{commit}` and the shadowed-abbreviation throw are in place. Fix: null only on exit 1, otherwise throw. | open |
 | T-03-31 | Tampering | comparison base when the merge commit is absent | medium | accept | Base follows `origin/<target>`, not pinned across re-runs (AR-03-01) | closed |
 | T-03-32 | Tampering | OutputWriter.RemoveIfPresent | medium | mitigate | Fixed names only, inside the held directory; `File.Delete` never follows a link; a directory at a fixed name → exit 1 (`OutputWriter.cs:15-24,80-121`, `CliApp.cs:220-222,279-286`; `PrSkipTests.cs:154`) | closed |
 | T-03-33 | Repudiation | stale skip.json read by a consumer | medium | mitigate | Each mode removes the other mode's files; exit-1 residual documented (AR-03-04) (`OutputWriter.cs:75-78,89,115-118`; `PrSkipTests.cs:131,202`) | closed |
@@ -115,6 +115,7 @@ created: "2026-12-01"
 | Audit Date | Threats Total | Closed | Open | Run By |
 |------------|---------------|--------|------|--------|
 | 2026-12-01 | 38 | 38 | 0 | gsd-security-auditor (sonnet), via /gsd-execute-phase 03 verify:post |
+| 2026-12-01 | 38 | 37 | 1 | orchestrator correction: T-03-30 reopened on code review WR-06 (`TryResolveCommit` nulls every non-zero exit) |
 
 Notes: all thirteen SUMMARY `## Threat Flags` sections read "None". Out of scope and not PR-job code: `scripts/trace-run.ps1:144` and test helpers start git by bare name (the 03-13 source guard covers `src/` only, as planned). Review findings IN-01..IN-07 and deferred WR-02 are not register threats.
 
@@ -124,7 +125,7 @@ Notes: all thirteen SUMMARY `## Threat Flags` sections read "None". Out of scope
 
 - [x] All threats have a disposition (mitigate / accept / transfer)
 - [x] Accepted risks documented in Accepted Risks Log
-- [x] `threats_open: 0` confirmed
-- [x] `status: verified` set in frontmatter
+- [ ] `threats_open: 0` confirmed (T-03-30 open)
+- [ ] `status: verified` set in frontmatter
 
-**Approval:** verified 2026-12-01
+**Approval:** pending — T-03-30 open (WR-06)
