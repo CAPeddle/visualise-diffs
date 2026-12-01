@@ -3,12 +3,16 @@ status: partial
 phase: 03-git-layer
 source: [03-VERIFICATION.md]
 started: 2026-11-29T20:43:46Z
-updated: 2026-12-01T11:45:12.000Z
+updated: 2026-12-01T14:00:00.000Z
 ---
 
 ## Current Test
 
-[testing complete]
+number: 16
+name: 03-14 target-name prohibition (public-repo guard)
+expected: |
+  The private public-repo guard on the commit diff reports clean.
+awaiting: user response (session paused for shutdown 2026-12-01; tests 14-15 passed this session)
 
 ## Tests
 
@@ -88,11 +92,11 @@ note: "WR-01 is gap G-03-12 and WR-03 is gap G-03-11; this test's gap G-03-13 co
 
 ### 14. UNVERIFIED-PROHIBITION (human review recommended), 03-14: 'MUST NOT treat a git failure on the Build.SourceVersion lookup (any rev-parse exit other than 1) as an absent merge commit, and MUST NOT finish with exit 0 on a comparison whose base came from the origin/<target> fallback after such a failure'. Non-authoritative LLM-judge verdict: upheld. Evidence: GitObjectReader.TryResolveCommit (GitObjectReader.cs:159-192) returns null only for exit 1 or empty stdout and throws Failure("rev-parse", result) otherwise; ComparisonResolver.cs:54 has no catch around it; PrAnalysisTests.A_merge_commit_that_git_cannot_read_fails_the_run_with_gits_message_and_does_not_fall_back_to_the_origin_ref and MergeBaseTests.A_merge_commit_git_cannot_read_fails_with_gits_message_even_with_an_origin_ref pass.
 expected: Owner confirms. Residuals: an ambiguous abbreviated id under --verify --quiet was never probed and is believed to exit 1 (read as absent); Azure Pipelines supplies full 40-character ids, so the pipeline cannot reach it. The exit-code contract was probed on git for Windows only; the Linux leg has never run.
-result: [pending]
+result: pass
 
 ### 15. UNVERIFIED-PROHIBITION (human review recommended), 03-14: 'MUST NOT fetch, repair, rewrite or delete any object, ref or file of the analysed repository on this error path'. Non-authoritative verdict: upheld. Evidence: the error path is a thrown VdiffException with no git write verb (read-only argv set, GIT_NO_LAZY_FETCH=1); the PrAnalysisTests fact takes RepoSnapshot.Take(repo.Root, repo.OutDir) after the corruption and asserts it equal after the run; --out and the tree sandbox are asserted empty.
 expected: Owner confirms.
-result: [pending]
+result: pass
 
 ### 16. UNVERIFIED-PROHIBITION (human review recommended), 03-14: 'MUST NOT put a target-product name, identifier or target-measured figure into code, tests, messages or committed files'. No verifier verdict (the private name list is not available to the verifier). Fixtures are scripted synthetic repositories (SyntheticRepo.CommitTree, CorruptLooseObject) and test strings are generic.
 expected: The private public-repo guard on the commit diff reports clean.
@@ -102,9 +106,9 @@ evidence: "Orchestrator ran check-public-diff.sh over ee774e3..a4b4633 on 2026-1
 ## Summary
 
 total: 16
-passed: 5
+passed: 7
 issues: 3
-pending: 3
+pending: 1
 skipped: 0
 blocked: 5
 
@@ -113,7 +117,9 @@ blocked: 5
 <!-- Diagnosis: root causes below come from the Fable 5.2 UAT evaluation of 2026-11-30, which checked each code-review claim against HEAD 7c700f6 (no src/tests commit since review 0640ec9). Not re-diagnosed by separate debug agents: the defects are the reviewed ones, located to file:line. -->
 - gap_id: G-03-11
   truth: "A Build.SourceVersion merge commit that is absent from the object store falls back to origin/<target> (D-17 'otherwise'), instead of aborting with exit 1"
-  status: failed
+  status: resolved
+  resolved_by: 03-10-PLAN.md
+  resolved_at: 2026-12-01
   reason: "User reported: Follow Fable recommendations — yes, 'otherwise' includes an absent merge commit (code-review WR-03)"
   severity: major
   test: 11
@@ -132,7 +138,9 @@ blocked: 5
   debug_session: ""
 - gap_id: G-03-12
   truth: "Reusing an --out directory across a skip run and a full run never leaves the other mode's files behind (Phases 8/9 read skip.json to detect a skip)"
-  status: failed
+  status: resolved
+  resolved_by: 03-11-PLAN.md
+  resolved_at: 2026-12-01
   reason: "User reported: Follow Fable recommendations — option (a), each mode owns the directory (code-review WR-01)"
   severity: major
   test: 12
@@ -150,7 +158,9 @@ blocked: 5
   debug_session: ""
 - gap_id: G-03-13
   truth: "A target branch name git accepts does not fail the run (WR-04), and git is not resolved by bare name from the working directory on Windows (WR-05)"
-  status: failed
+  status: resolved
+  resolved_by: 03-13-PLAN.md
+  resolved_at: 2026-12-01
   reason: "User reported: Follow Fable recommendations — fix WR-04 and WR-05 (WR-01, WR-03 in G-03-12, G-03-11; WR-02 deferred)"
   severity: major
   test: 13
