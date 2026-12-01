@@ -13,7 +13,7 @@ namespace Vdiff.Core.Ado;
 /// <param name="PullRequestId"><c>System.PullRequest.PullRequestId</c>: a positive number of at most nine digits.</param>
 /// <param name="IsFork"><c>System.PullRequest.IsFork</c>: <c>True</c> or <c>False</c> in any letter case; a fork pull request is skipped before any network call (D-14).</param>
 /// <param name="SourceCommitId"><c>System.PullRequest.SourceCommitId</c>: the tip of the PR branch, the head of the comparison (D-02).</param>
-/// <param name="TargetBranch"><c>System.PullRequest.TargetBranch</c>: <c>refs/heads/&lt;name&gt;</c>.</param>
+/// <param name="TargetBranch"><c>System.PullRequest.TargetBranch</c>: <c>refs/heads/&lt;name&gt;</c> where the name passes git's branch-name rules (<see cref="GitObjectReader.IsValidBranchName"/>).</param>
 /// <param name="SourceVersion"><c>Build.SourceVersion</c>: the merge commit the agent checked out; never analysed itself (D-02).</param>
 /// <param name="AgentTempDirectory"><c>Agent.TempDirectory</c>: an existing absolute directory, the parent of the exported trees (D-05).</param>
 /// <param name="CollectionUri"><c>System.CollectionUri</c> (else <c>System.TeamFoundationCollectionUri</c>): an absolute https address ending in a slash, with no user info, query or fragment; the only host the job token is ever sent to (T-03-25).</param>
@@ -201,31 +201,16 @@ public sealed partial record PrContext(
         return value;
     }
 
-    // refs/heads/<name>: shape by regex, then the rules git itself applies to a branch name that the regex
-    // alone cannot state (no "..", no "//", no leading "-" or "/", no ending "/", "." or ".lock"). The name
-    // becomes part of a ref the reader looks up, so nothing wider than this is accepted (T-03-21).
-    static bool IsValidTargetBranch(string target)
-    {
-        if (!TargetBranchPattern().IsMatch(target))
-        {
-            return false;
-        }
-
-        var name = target[BranchPrefix.Length..];
-        return !name.Contains("..", StringComparison.Ordinal)
-            && !name.Contains("//", StringComparison.Ordinal)
-            && name[0] is not ('-' or '/')
-            && !name.EndsWith('/')
-            && !name.EndsWith('.')
-            && !name.EndsWith(".lock", StringComparison.Ordinal);
-    }
+    // refs/heads/<name>: git's own branch-name rules decide, not a character allow-list (review WR-04, owner
+    // decision 2026-11-30; T-03-34 supersedes T-03-21's shape regex for this variable). The same function guards
+    // GitObjectReader.ResolveRemoteBranch, so the D-17 origin fallback can look up every name accepted here.
+    static bool IsValidTargetBranch(string target) =>
+        target.StartsWith(BranchPrefix, StringComparison.Ordinal)
+        && GitObjectReader.IsValidBranchName(target[BranchPrefix.Length..]);
 
     static VdiffException Malformed(string name, string environmentName) =>
         new($"{name} ({environmentName}) is missing or malformed");
 
     [GeneratedRegex("^[0-9]{1,9}\\z", RegexOptions.CultureInvariant)]
     private static partial Regex PullRequestIdPattern();
-
-    [GeneratedRegex("^refs/heads/[A-Za-z0-9._/-]+\\z", RegexOptions.CultureInvariant)]
-    private static partial Regex TargetBranchPattern();
 }

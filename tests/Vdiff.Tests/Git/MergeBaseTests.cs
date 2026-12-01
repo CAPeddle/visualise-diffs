@@ -150,6 +150,21 @@ public class MergeBaseTests
     }
 
     [Theory]
+    [InlineData("release/1.0+hotfix")]
+    [InlineData("users/alice/fix#123")]
+    [InlineData("feature/ünï")]
+    [InlineData("x;y")]
+    public void A_remote_branch_with_a_name_git_accepts_resolves(string name)
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("a.txt", "one\n");
+        var id = repo.Commit("first");
+        repo.UpdateRef("refs/remotes/origin/" + name, id);
+
+        Assert.Equal(id, new GitObjectReader(repo.RepoDir).ResolveRemoteBranch(name));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("-x")]
     [InlineData("/x")]
@@ -157,6 +172,9 @@ public class MergeBaseTests
     [InlineData("a b")]
     [InlineData("a:b")]
     [InlineData("x^{commit}")]
+    [InlineData("a~b")]
+    [InlineData("a@{b")]
+    [InlineData(".hidden")]
     public void A_branch_name_that_is_not_plain_is_refused_before_git_is_asked(string name)
     {
         using var repo = new SyntheticRepo();
