@@ -132,3 +132,11 @@ Notes: all thirteen SUMMARY `## Threat Flags` sections read "None". Out of scope
 - [x] `status: verified` set in frontmatter
 
 **Approval:** verified 2026-12-01; T-03-30 closed by plan 03-14 (code review WR-06), threats_open: 0
+
+## Security Audit 2026-12-01
+
+| Metric | Count |
+|---|---|
+| Threats found | 39 |
+| Closed | 39 |
+| Open | 0 |
