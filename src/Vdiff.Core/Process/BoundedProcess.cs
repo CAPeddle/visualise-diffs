@@ -32,7 +32,8 @@ public static class BoundedProcess
         ProcessLimits limits,
         byte[]? stdin = null,
         IReadOnlyDictionary<string, string?>? env = null,
-        string? workingDirectory = null)
+        string? workingDirectory = null,
+        string? displayName = null)
     {
         var psi = new ProcessStartInfo
         {
@@ -344,4 +345,13 @@ public static class GitCommand
     /// <summary>Runs git against a repository through <see cref="BoundedProcess"/>.</summary>
     public static ProcessResult Run(string repoPath, IEnumerable<string> verbArguments, ProcessLimits limits, byte[]? stdin = null) =>
         BoundedProcess.Run("git", Build(repoPath, verbArguments), limits, stdin, BuildEnvironment());
+
+    // RED-phase stubs: the resolver is written in the next commit.
+    public const string GitNotFoundMessage = "";
+
+    public static string Executable => "git";
+
+    internal static string? FindExecutable(string? pathValue, string currentDirectory, Func<string, bool> isExecutableFile) => null;
+
+    internal static bool IsExecutableFile(string path) => false;
 }
