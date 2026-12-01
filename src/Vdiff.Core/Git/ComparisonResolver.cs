@@ -17,7 +17,8 @@ public sealed record Comparison(string BaseId, string HeadId, string TargetTip, 
 /// absent (for example a checkout that fetched the PR source and the target branch but not the merge ref) the
 /// tip comes from <c>refs/remotes/origin/&lt;target&gt;</c>, and the base is then
 /// not pinned across re-runs of one build because it follows origin/target as the checkout fetched it
-/// (D-17 as amended 2026-11-30, UAT G-03-11). Base is the first merge base of the tip
+/// (D-17 as amended 2026-11-30, UAT G-03-11). A git failure on the merge-commit lookup fails the run with git's
+/// message; it never counts as an absent merge commit (review WR-06). Base is the first merge base of the tip
 /// and head, so a target branch that moved after the branch point does not leak its own changes into the
 /// diff. Research's order-independent variant of the parent rule is not adopted (D-17 as written).
 /// A shallow clone fails with <see cref="GitObjectReader.ShallowCloneMessage"/> and nothing is fetched (D-09).
@@ -48,7 +49,8 @@ public static class ComparisonResolver
 
         // A shallow miss is mapped to ShallowCloneMessage inside ResolveCommit.
         var head = reader.ResolveCommit(sourceCommitId);
-        // The merge commit is optional (D-17 as amended 2026-11-30): only "no such commit" skips the parent check.
+        // The merge commit is optional (D-17 as amended 2026-11-30): only "no such commit" (rev-parse exit 1) skips
+        // the parent check. A git failure on the lookup throws with git's message instead of falling back (review WR-06).
         var merge = reader.TryResolveCommit(sourceVersion);
 
         IReadOnlyList<string> parents = merge is null ? [] : reader.ParentsOf(merge);
