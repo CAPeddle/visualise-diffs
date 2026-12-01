@@ -3,7 +3,7 @@ status: partial
 phase: 03-git-layer
 source: [03-VERIFICATION.md]
 started: 2026-11-29T20:43:46Z
-updated: 2026-11-30T20:54:55.264Z
+updated: 2026-12-01T11:45:12.000Z
 ---
 
 ## Current Test
@@ -86,12 +86,25 @@ reported: "Follow Fable recommendations — fix WR-01, WR-03, WR-04 and WR-05 in
 severity: major
 note: "WR-01 is gap G-03-12 and WR-03 is gap G-03-11; this test's gap G-03-13 covers WR-04 and WR-05. WR-02 is deferred (Deferred Follow-Ups)."
 
+### 14. UNVERIFIED-PROHIBITION (human review recommended), 03-14: 'MUST NOT treat a git failure on the Build.SourceVersion lookup (any rev-parse exit other than 1) as an absent merge commit, and MUST NOT finish with exit 0 on a comparison whose base came from the origin/<target> fallback after such a failure'. Non-authoritative LLM-judge verdict: upheld. Evidence: GitObjectReader.TryResolveCommit (GitObjectReader.cs:159-192) returns null only for exit 1 or empty stdout and throws Failure("rev-parse", result) otherwise; ComparisonResolver.cs:54 has no catch around it; PrAnalysisTests.A_merge_commit_that_git_cannot_read_fails_the_run_with_gits_message_and_does_not_fall_back_to_the_origin_ref and MergeBaseTests.A_merge_commit_git_cannot_read_fails_with_gits_message_even_with_an_origin_ref pass.
+expected: Owner confirms. Residuals: an ambiguous abbreviated id under --verify --quiet was never probed and is believed to exit 1 (read as absent); Azure Pipelines supplies full 40-character ids, so the pipeline cannot reach it. The exit-code contract was probed on git for Windows only; the Linux leg has never run.
+result: [pending]
+
+### 15. UNVERIFIED-PROHIBITION (human review recommended), 03-14: 'MUST NOT fetch, repair, rewrite or delete any object, ref or file of the analysed repository on this error path'. Non-authoritative verdict: upheld. Evidence: the error path is a thrown VdiffException with no git write verb (read-only argv set, GIT_NO_LAZY_FETCH=1); the PrAnalysisTests fact takes RepoSnapshot.Take(repo.Root, repo.OutDir) after the corruption and asserts it equal after the run; --out and the tree sandbox are asserted empty.
+expected: Owner confirms.
+result: [pending]
+
+### 16. UNVERIFIED-PROHIBITION (human review recommended), 03-14: 'MUST NOT put a target-product name, identifier or target-measured figure into code, tests, messages or committed files'. No verifier verdict (the private name list is not available to the verifier). Fixtures are scripted synthetic repositories (SyntheticRepo.CommitTree, CorruptLooseObject) and test strings are generic.
+expected: The private public-repo guard on the commit diff reports clean.
+result: [pending]
+evidence: "Orchestrator ran check-public-diff.sh over ee774e3..a4b4633 on 2026-12-01: 'clean: no target names in diff'. Each 03-14 executor commit was also guarded --cached before commit."
+
 ## Summary
 
-total: 13
+total: 16
 passed: 5
 issues: 3
-pending: 0
+pending: 3
 skipped: 0
 blocked: 5
 
