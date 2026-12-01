@@ -7,10 +7,6 @@ findings:
     severity: warning
     disposition: deferred
     title: "`WriteFile` turns any I/O error (disk full, sharing violation) into a quiet `path-invalid-on-os` skip"
-  - id: WR-06
-    severity: warning
-    disposition: fixed
-    title: "`TryResolveCommit` maps every non-zero git exit to \"no such commit\", so a git failure silently switches the merge-commit path to the `origin/<target>` fallback"
   - id: IN-03
     severity: info
     disposition: open
@@ -39,15 +35,23 @@ findings:
     severity: info
     disposition: open
     title: "The \"no bare git\" guard is a source-text regex and is easy to bypass"
+  - id: IN-10
+    severity: info
+    disposition: open
+    title: "The new WR-06 tests pin git's exit code (128) and the `fatal:` wording of the installed git"
+  - id: WR-06
+    severity: warning
+    disposition: fixed
+    title: "`TryResolveCommit` maps every non-zero git exit to \"no such commit\", so a git failure silently switches the merge-commit path to the `origin/<target>` fallback"
   - id: IN-01
     severity: info
     disposition: open
   - id: IN-02
     severity: info
     disposition: open
-open: 9
-total: 11
-recorded: 2026-12-01T05:59:00.114Z
+open: 10
+total: 12
+recorded: 2026-12-01T11:39:54.755Z
 ---
 
 # Phase 03: Code Review Disposition
@@ -55,7 +59,6 @@ recorded: 2026-12-01T05:59:00.114Z
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
 | WR-02 | warning | deferred | `WriteFile` turns any I/O error (disk full, sharing violation) into a quiet `path-invalid-on-os` skip. Owner 2026-11-30 (03-UAT.md test 13): matches 03-05 truth 2 as written; see 03-UAT.md Deferred Follow-Ups (test 13), let disk-full fail the run in a later hardening pass. |
-| WR-06 | warning | fixed | fixed by 03-14: only rev-parse exit 1 counts as an absent commit; any other exit fails the run with git's message (T-03-30 closed) |
 | IN-03 | info | open | - |
 | IN-04 | info | open | - |
 | IN-05 | info | open | - |
@@ -63,6 +66,8 @@ recorded: 2026-12-01T05:59:00.114Z
 | IN-07 | info | open | - |
 | IN-08 | info | open | - |
 | IN-09 | info | open | - |
+| IN-10 | info | open | - |
+| WR-06 | warning | fixed | fixed by 03-14: only rev-parse exit 1 counts as an absent commit; any other exit fails the run with git's message (T-03-30 closed) (not in the current review) |
 | IN-01 | info | open | Invisible characters are typed literally into the source of the `.git` alias check (not in the current review) |
 | IN-02 | info | open | The Windows reserved-name list is incomplete (not in the current review) |
 | WR-01 | warning | fixed by 03-11 | A reused `--out` leaves stale `skip.json` or stale run outputs beside the new result. Owner 2026-11-30 (03-UAT.md test 12, gap G-03-12): each mode owns the directory. |
