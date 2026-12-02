@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Vdiff.Core.Process;
 using Vdiff.Tests.Support;
@@ -217,5 +218,307 @@ public sealed class UatProbePipelineTests
         Assert.Contains("probe: parent 2 present: no", lines);
         Assert.Contains("probe: second parent equals source commit: yes", lines);
         Assert.Equal("probe: done", lines[^1]);
+    }
+
+    // ---- draft_facts (tests 6 and 8, D-22) ----
+
+    const string DraftFacts = "draft_facts";
+    const string ProjectId = "11111111-1111-1111-1111-111111111111";
+    const string RepositoryId = "22222222-2222-2222-2222-222222222222";
+    const string Collection = "https://host.invalid/coll/";
+    const string Token = "CANARY-TOKEN-0001";
+    const string PullRequestId = "4242";
+    const string FakeCall = "fake-iwr:";
+
+    static readonly string ExpectedCall =
+        $"{FakeCall} method=Get redirection=0 retry=0 auth=bearer uri={Collection}{ProjectId}/_apis/git/repositories/{RepositoryId}/pullrequests/{PullRequestId}?api-version=7.1";
+
+    /// <summary>
+    /// A stand-in for the web cmdlet, prepended to the extracted step text (a function outranks a cmdlet, so the probe text
+    /// stays unmodified). It prints one line per call and never the token. Its shapes follow what the real cmdlet was observed
+    /// to do on pwsh 7.7 against a local listener: an answer of any status (the 401 included) is returned with an integer
+    /// StatusCode, a string-array Content-Type header and a string body; a 302 under a redirection limit of zero is returned
+    /// AND raised as an error (FullyQualifiedErrorId MaximumRedirectExceeded, no response on the exception), so only an output
+    /// variable still carries its status.
+    /// </summary>
+    const string FakeWebRequest = """
+        function Invoke-WebRequest {
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory)][string]$Uri,
+                [string]$Method,
+                [hashtable]$Headers,
+                [int]$MaximumRedirection = -1,
+                [int]$MaximumRetryCount = -1,
+                [int]$TimeoutSec = -1,
+                [switch]$SkipHttpErrorCheck
+            )
+            $auth = 'none'
+            if ($null -ne $Headers -and $Headers.ContainsKey('Authorization')) {
+                $auth = 'other'
+                if (([string]$Headers['Authorization']).StartsWith('Bearer ')) { $auth = 'bearer' }
+            }
+            Write-Host ('fake-iwr: method=' + $Method + ' redirection=' + $MaximumRedirection + ' retry=' + $MaximumRetryCount + ' auth=' + $auth + ' uri=' + $Uri)
+            if ($env:FAKE_IWR_MODE -eq 'throw') { throw [System.InvalidOperationException]::new('CANARY-EXC') }
+            $answer = [pscustomobject]@{
+                StatusCode = [int]$env:FAKE_IWR_STATUS
+                Headers = @{ 'Content-Type' = [string[]]@($env:FAKE_IWR_TYPE) }
+                Content = $env:FAKE_IWR_BODY
+            }
+            $PSCmdlet.WriteObject($answer)
+            if ($env:FAKE_IWR_MODE -eq 'refused-redirect') {
+                $record = [System.Management.Automation.ErrorRecord]::new(
+                    [System.InvalidOperationException]::new('CANARY-EXC'),
+                    'MaximumRedirectExceeded,Microsoft.PowerShell.Commands.InvokeWebRequestCommand',
+                    [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                    $null)
+                $PSCmdlet.WriteError($record)
+            }
+        }
+
+        """;
+
+    sealed record DraftRun(ProcessResult Result, string[] Lines, string[] Calls);
+
+    static Dictionary<string, string> DraftVariables(
+        string mode, int status, string mediaType, string body, string token, string collection, string idText) => new()
+    {
+        ["BUILD_REASON"] = "PullRequest",
+        ["SYSTEM_PULLREQUEST_PULLREQUESTID"] = idText,
+        ["SYSTEM_PULLREQUEST_ISFORK"] = "False",
+        ["SYSTEM_TEAMPROJECTID"] = ProjectId,
+        ["BUILD_REPOSITORY_ID"] = RepositoryId,
+        ["SYSTEM_COLLECTIONURI"] = collection,
+        ["SYSTEM_ACCESSTOKEN"] = token,
+        ["FAKE_IWR_MODE"] = mode,
+        ["FAKE_IWR_STATUS"] = status.ToString(CultureInfo.InvariantCulture),
+        ["FAKE_IWR_TYPE"] = mediaType,
+        ["FAKE_IWR_BODY"] = body,
+    };
+
+    static DraftRun RunDraft(
+        string mode,
+        int status = 200,
+        string mediaType = "application/json; charset=utf-8",
+        string body = "{}",
+        string token = Token,
+        string collection = Collection,
+        string idText = PullRequestId)
+    {
+        var result = RunStep(DraftFacts, DraftVariables(mode, status, mediaType, body, token, collection, idText), FakeWebRequest);
+        var lines = OutputLines(result);
+        return new DraftRun(result, lines, lines.Where(l => l.StartsWith(FakeCall, StringComparison.Ordinal)).ToArray());
+    }
+
+    static void AssertExitedCleanly(DraftRun run) => Assert.True(run.Result.ExitCode == 0, Describe(run.Result));
+
+    static void AssertOneGet(DraftRun run) =>
+        Assert.True(
+            run.Calls.Length == 1 && run.Calls[0] == ExpectedCall,
+            $"expected exactly one call '{ExpectedCall}' but saw:\n{string.Join('\n', run.Calls)}\n{Describe(run.Result)}");
+
+    static void AssertNoSecretOrCanary(DraftRun run)
+    {
+        foreach (var text in new[] { run.Result.StdoutText, run.Result.StderrTail })
+        {
+            Assert.DoesNotContain("CANARY", text, StringComparison.Ordinal);
+            Assert.DoesNotContain(Token, text, StringComparison.Ordinal);
+        }
+    }
+
+    static void AssertProbeLines(DraftRun run, string expectedJoined)
+    {
+        foreach (var expected in expectedJoined.Split('|', StringSplitOptions.RemoveEmptyEntries))
+        {
+            Assert.True(run.Lines.Contains("probe: " + expected), $"missing 'probe: {expected}'\n{Describe(run.Result)}");
+        }
+    }
+
+    static string DraftBody(string draftJson) =>
+        "{\"pullRequestId\":4242," + draftJson + "\"title\":\"CANARY-TITLE\",\"description\":\"CANARY-DESC\",\"sourceRefName\":\"refs/heads/CANARY-BRANCH\"}";
+
+    public static TheoryData<string, int, string, string, string> AnswerCases => new()
+    {
+        // name, status, media type, body, expected probe lines (joined with '|')
+        {
+            "draft true",
+            200, "application/json; charset=utf-8", DraftBody("\"isDraft\":true,"),
+            "HTTP status: 200|media type is application/json: yes|pullRequestId matches: yes|isDraft present: yes|isDraft JSON kind: True|isDraft value: true|System.PullRequest.IsFork: False|done"
+        },
+        {
+            "draft false",
+            200, "application/json; charset=utf-8", DraftBody("\"isDraft\":false,"),
+            "HTTP status: 200|pullRequestId matches: yes|isDraft present: yes|isDraft JSON kind: False|isDraft value: false"
+        },
+        {
+            "draft null",
+            200, "application/json", DraftBody("\"isDraft\":null,"),
+            "isDraft present: yes|isDraft JSON kind: Null|isDraft value: null"
+        },
+        {
+            "draft absent",
+            200, "application/json", DraftBody(""),
+            "pullRequestId matches: yes|isDraft present: no|isDraft JSON kind: (absent)|isDraft value: (absent)"
+        },
+        {
+            "draft is a string",
+            200, "application/json", DraftBody("\"isDraft\":\"CANARY-DRAFT\","),
+            "isDraft present: yes|isDraft JSON kind: String|isDraft value: (not printed)"
+        },
+        {
+            "draft is a number",
+            200, "application/json", DraftBody("\"isDraft\":1,"),
+            "isDraft present: yes|isDraft JSON kind: Number|isDraft value: (not printed)"
+        },
+        {
+            "draft key in a different letter case",
+            200, "application/json", DraftBody("\"IsDraft\":true,"),
+            "isDraft present: no|isDraft JSON kind: (absent)"
+        },
+        {
+            "a different pull request id",
+            200, "application/json", "{\"pullRequestId\":9,\"isDraft\":true}",
+            "pullRequestId matches: no|isDraft present: yes|isDraft value: true"
+        },
+        {
+            "no pull request id",
+            200, "application/json", "{\"isDraft\":true}",
+            "pullRequestId matches: no|isDraft present: yes"
+        },
+        {
+            "sign-in page with status 203",
+            203, "text/html; charset=utf-8", "<html>CANARY-HTML</html>",
+            "HTTP status: 203|media type is application/json: no|body examined: no"
+        },
+        {
+            "status 401 as plain text",
+            401, "text/plain", "CANARY-DENIED",
+            "HTTP status: 401|media type is application/json: no|body examined: no"
+        },
+        {
+            "status 404 with a json body",
+            404, "application/json", DraftBody("\"isDraft\":true,"),
+            "HTTP status: 404|media type is application/json: yes|body examined: no"
+        },
+        {
+            "a 302 that the cmdlet returns",
+            302, "text/html", "",
+            "HTTP status: 302|media type is application/json: no|body examined: no"
+        },
+        {
+            "status 200 with an html media type",
+            200, "text/html", DraftBody("\"isDraft\":true,"),
+            "HTTP status: 200|media type is application/json: no|body examined: no"
+        },
+        {
+            "status 200 json that is not json",
+            200, "application/json", "CANARY-NOT-JSON",
+            "HTTP status: 200|media type is application/json: yes|body is JSON: no"
+        },
+        {
+            "status 200 json whose root is an array",
+            200, "application/json", "[1,2]",
+            "HTTP status: 200|body is JSON: no"
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(AnswerCases))]
+    public void Draft_facts_sends_one_get_and_prints_only_fixed_facts(string name, int status, string mediaType, string body, string expected)
+    {
+        _ = name;
+        var run = RunDraft("answer", status, mediaType, body);
+
+        AssertExitedCleanly(run);
+        AssertOneGet(run);
+        AssertProbeLines(run, expected);
+        AssertNoSecretOrCanary(run);
+        if (expected.Contains("body examined: no", StringComparison.Ordinal))
+        {
+            Assert.DoesNotContain(run.Lines, l => l.StartsWith("probe: isDraft", StringComparison.Ordinal));
+            Assert.DoesNotContain(run.Lines, l => l.StartsWith("probe: pullRequestId", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Draft_facts_prints_the_status_of_a_redirect_the_cmdlet_refuses_by_raising_an_error()
+    {
+        var run = RunDraft("refused-redirect", status: 302, mediaType: "text/html", body: "");
+
+        AssertExitedCleanly(run);
+        AssertOneGet(run);
+        AssertProbeLines(run, "HTTP status: 302|media type is application/json: no|request failed: System.InvalidOperationException|body examined: no");
+        AssertNoSecretOrCanary(run);
+    }
+
+    [Fact]
+    public void Draft_facts_names_only_the_exception_type_when_the_call_fails_without_an_answer()
+    {
+        var run = RunDraft("throw");
+
+        AssertExitedCleanly(run);
+        AssertOneGet(run);
+        AssertProbeLines(run, "request failed: System.InvalidOperationException|body examined: no|done");
+        Assert.DoesNotContain(run.Lines, l => l.StartsWith("probe: HTTP status", StringComparison.Ordinal));
+        AssertNoSecretOrCanary(run);
+    }
+
+    [Fact]
+    public void Draft_facts_sends_nothing_without_a_token()
+    {
+        var run = RunDraft("answer", token: "");
+
+        AssertExitedCleanly(run);
+        Assert.Empty(run.Calls);
+        AssertProbeLines(run, "SYSTEM_ACCESSTOKEN is empty; no request sent|System.PullRequest.IsFork: False|done");
+        AssertNoSecretOrCanary(run);
+    }
+
+    [Theory]
+    [InlineData("http://host.invalid/coll/")]
+    [InlineData("https://host.invalid/coll")]
+    [InlineData("https://user:pw@host.invalid/coll/")]
+    [InlineData("https://host.invalid/coll/?x=1")]
+    [InlineData("ftp://host.invalid/coll/")]
+    [InlineData("not an address")]
+    public void Draft_facts_sends_nothing_to_an_address_that_is_not_a_clean_https_collection(string collection)
+    {
+        var run = RunDraft("answer", collection: collection);
+
+        AssertExitedCleanly(run);
+        Assert.Empty(run.Calls);
+        AssertProbeLines(run, "collection address is not https; no request sent|done");
+        AssertNoSecretOrCanary(run);
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("")]
+    [InlineData("1234567890")]
+    public void Draft_facts_sends_nothing_for_a_malformed_pull_request_id(string idText)
+    {
+        var run = RunDraft("answer", idText: idText);
+
+        AssertExitedCleanly(run);
+        Assert.Empty(run.Calls);
+        AssertProbeLines(run, "a pull-request variable is missing or malformed; no request sent|done");
+        AssertNoSecretOrCanary(run);
+    }
+
+    [Theory]
+    [InlineData(GitFacts)]
+    [InlineData(DraftFacts)]
+    public void Each_step_prints_exactly_one_skip_line_outside_a_pull_request_build(string step)
+    {
+        var variables = DraftVariables("answer", 200, "application/json", "{}", Token, Collection, PullRequestId);
+        variables["BUILD_REASON"] = "Manual";
+        variables["BUILD_SOURCESDIRECTORY"] = Path.GetTempPath();
+
+        var result = RunStep(step, variables, FakeWebRequest);
+        var lines = OutputLines(result);
+
+        Assert.True(result.ExitCode == 0, Describe(result));
+        Assert.Equal(["probe: skipped: Build.Reason is 'Manual', not PullRequest"], lines);
+        Assert.DoesNotContain("CANARY", result.StdoutText + result.StderrTail, StringComparison.Ordinal);
     }
 }
