@@ -3,16 +3,12 @@ status: partial
 phase: 03-git-layer
 source: [03-VERIFICATION.md]
 started: 2026-11-29T20:43:46Z
-updated: 2026-12-01T14:00:00.000Z
+updated: 2026-12-02T09:27:09.846Z
 ---
 
 ## Current Test
 
-number: 16
-name: 03-14 target-name prohibition (public-repo guard)
-expected: |
-  The private public-repo guard on the commit diff reports clean.
-awaiting: user response (session paused for shutdown 2026-12-01; tests 14-15 passed this session)
+[testing complete]
 
 ## Tests
 
@@ -100,15 +96,15 @@ result: pass
 
 ### 16. UNVERIFIED-PROHIBITION (human review recommended), 03-14: 'MUST NOT put a target-product name, identifier or target-measured figure into code, tests, messages or committed files'. No verifier verdict (the private name list is not available to the verifier). Fixtures are scripted synthetic repositories (SyntheticRepo.CommitTree, CorruptLooseObject) and test strings are generic.
 expected: The private public-repo guard on the commit diff reports clean.
-result: [pending]
+result: pass
 evidence: "Orchestrator ran check-public-diff.sh over ee774e3..a4b4633 on 2026-12-01: 'clean: no target names in diff'. Each 03-14 executor commit was also guarded --cached before commit."
 
 ## Summary
 
 total: 16
-passed: 7
+passed: 8
 issues: 3
-pending: 1
+pending: 0
 skipped: 0
 blocked: 5
 
