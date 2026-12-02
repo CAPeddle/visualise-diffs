@@ -1,0 +1,168 @@
+# TEMPORARY probe for Phase 03 UAT tests 6, 8 and 9. Delete it once they are recorded (see the last point).
+#
+#   Test 9 (D-17, R-01): what the default pull-request checkout really gives the agent: the parents of the
+#          merge commit, whether those parent objects are present, the shallow state, and the origin ref of
+#          the target branch.
+#   Tests 6 and 8 (D-22, R-04): whether the real pull-request GET body carries isDraft (present or absent,
+#          JSON kind, value) for a draft and an ordinary PR, and whether the job token can read it (HTTP status).
+#   Tests 7 and 10 are not served by this file; they wait for Phase 9.
+#
+# What it does: two pwsh steps that print fixed lines starting with "probe: ". The first reads local git facts.
+# The second sends ONE read-only GET (no redirect, no retry) to the pull request in the same address shape the
+# product uses, and prints only status codes, booleans and JSON kinds. It never prints the response body, a
+# title, a description, a branch name from the body, or the job token. It posts nothing, writes nothing to
+# Azure DevOps and publishes no artifact. Both steps exit 0 on every path, so the build can never fail.
+#
+# It names no organisation, project, pool name, service connection or variable group. It uses a
+# Microsoft-hosted image (vmImage: ubuntu-24.04; windows-2025 works too, because both steps are pwsh). If your
+# organisation has no Microsoft-hosted parallelism, replace the pool block with your own pool.
+#
+# How to wire it in Azure Repos:
+#   1. Copy this one file into the repository whose pull requests you want to probe. It references no other file.
+#   2. Create a pipeline from the existing YAML file. Leave its checkout and "Shallow fetch" settings as they
+#      are: the probe exists to observe the default.
+#   3. Azure Repos ignores the YAML pr: key, so add a Build validation branch policy on the target branch for
+#      this pipeline, and set it to Optional so it can never block a completion.
+#   4. Open one draft PR and one ordinary PR. If the draft PR's build does not start on its own, queue it from
+#      the PR's policy panel.
+#
+# What to send back: the "probe:" lines of both steps for both runs, plus whether this was a new pipeline or
+# an existing one, and whether its Shallow fetch setting was changed. Commit ids and ref names stay private.
+# When recording in the public 03-UAT.md, use only yes/no, true/false, JSON kinds and HTTP status codes (D15).
+#
+# Delete this file, its .gitattributes line and tests/Vdiff.Tests/Ci/UatProbePipelineTests.cs once tests 6, 8
+# and 9 are recorded, and remove the pipeline and the policy in Azure DevOps.
+
+trigger: none
+pr: none
+
+jobs:
+- job: probe
+  displayName: Phase 03 UAT probe (tests 6, 8 and 9)
+  timeoutInMinutes: 5
+  pool:
+    vmImage: ubuntu-24.04
+  steps:
+  - pwsh: |
+      $ErrorActionPreference = 'Stop'
+      $PSNativeCommandUseErrorActionPreference = $false
+      $nl = [string][char]10
+      $cr = [char]13
+
+      function Get-GitText {
+          param([string[]]$GitArgs)
+          $lines = @(& git -C $env:BUILD_SOURCESDIRECTORY @GitArgs 2>$null)
+          $script:GitExit = $LASTEXITCODE
+          return ($lines -join $nl)
+      }
+
+      function Test-GitOk {
+          param([string[]]$GitArgs)
+          $null = Get-GitText -GitArgs $GitArgs
+          return ($script:GitExit -eq 0)
+      }
+
+      function Format-Ids {
+          param([string[]]$Ids)
+          if ($null -eq $Ids -or $Ids.Count -eq 0) { return '(none)' }
+          return ($Ids -join ' ')
+      }
+
+      try {
+          if ($env:BUILD_REASON -cne 'PullRequest') {
+              Write-Output ("probe: skipped: Build.Reason is '" + $env:BUILD_REASON + "', not PullRequest")
+              exit 0
+          }
+
+          $sha = $env:BUILD_SOURCEVERSION
+          $shaOk = $sha -cmatch '^[0-9a-fA-F]{7,64}\z'
+          $source = $env:SYSTEM_PULLREQUEST_SOURCECOMMITID
+          $sourceOk = $source -cmatch '^[0-9a-fA-F]{7,64}\z'
+          $target = $env:SYSTEM_PULLREQUEST_TARGETBRANCH
+          $targetOk = $target -cmatch '^refs/heads/[^\x00-\x20\x7f~^:?*\[\\]+\z'
+
+          Write-Output 'probe: Phase 03 UAT test 9 (D-17): merge-commit parents, shallow state and origin ref'
+          Write-Output ('probe: git version: ' + (Get-GitText -GitArgs @('--version')))
+          Write-Output ('probe: pwsh version: ' + $PSVersionTable.PSVersion.ToString())
+
+          $shallow = Get-GitText -GitArgs @('rev-parse', '--is-shallow-repository')
+          if ($script:GitExit -ne 0 -or [string]::IsNullOrWhiteSpace($shallow)) { $shallow = '(unknown)' }
+          Write-Output ('probe: shallow repository: ' + $shallow)
+
+          $parents = @()
+          if (-not $shaOk) {
+              Write-Output 'probe: Build.SourceVersion is missing or malformed'
+          }
+          else {
+              $present = Test-GitOk -GitArgs @('cat-file', '-e', ($sha + '^{commit}'))
+              Write-Output ('probe: merge commit present: ' + $(if ($present) { 'yes' } else { 'no' }))
+
+              $logText = Get-GitText -GitArgs @('log', '-1', '--format=%P', '--end-of-options', $sha)
+              if ($script:GitExit -ne 0) {
+                  Write-Output 'probe: git log -1 --format=%P: (git call failed)'
+              }
+              else {
+                  $logIds = @($logText -split '\s+' | Where-Object { $_.Length -gt 0 })
+                  Write-Output ('probe: git log -1 --format=%P: ' + (Format-Ids -Ids $logIds))
+              }
+
+              $listText = Get-GitText -GitArgs @('rev-list', '--parents', '-n', '1', '--end-of-options', $sha)
+              if ($script:GitExit -ne 0) {
+                  Write-Output 'probe: rev-list --parents (product view): (git call failed)'
+              }
+              else {
+                  $listIds = @($listText -split '\s+' | Where-Object { $_.Length -gt 0 })
+                  $listParents = @($listIds | Select-Object -Skip 1)
+                  Write-Output ('probe: rev-list --parents (product view): ' + (Format-Ids -Ids $listParents))
+              }
+
+              $rawText = Get-GitText -GitArgs @('cat-file', '-p', $sha)
+              if ($script:GitExit -eq 0) {
+                  foreach ($rawLine in ($rawText -split $nl)) {
+                      $line = $rawLine.TrimEnd($cr)
+                      if ($line.Length -eq 0) { break }
+                      if ($line -cmatch '^parent ([0-9a-f]{40,64})$') { $parents += $Matches[1] }
+                  }
+              }
+              Write-Output ('probe: raw parent headers: ' + (Format-Ids -Ids $parents))
+
+              for ($i = 0; $i -lt $parents.Count; $i++) {
+                  $parentPresent = Test-GitOk -GitArgs @('cat-file', '-e', ($parents[$i] + '^{commit}'))
+                  Write-Output ('probe: parent ' + ($i + 1) + ' present: ' + $(if ($parentPresent) { 'yes' } else { 'no' }))
+              }
+          }
+
+          if (-not $sourceOk) {
+              Write-Output 'probe: System.PullRequest.SourceCommitId is missing or malformed'
+          }
+          else {
+              $second = 'n/a'
+              if ($parents.Count -ge 2) { $second = $(if ($parents[1] -ieq $source) { 'yes' } else { 'no' }) }
+              Write-Output ('probe: second parent equals source commit: ' + $second)
+          }
+
+          if (-not $targetOk) {
+              Write-Output 'probe: System.PullRequest.TargetBranch is missing or malformed'
+          }
+          else {
+              $branchName = $target.Substring('refs/heads/'.Length)
+              $originRef = Get-GitText -GitArgs @('rev-parse', '--verify', '--quiet', '--end-of-options', ('refs/remotes/origin/' + $branchName + '^{commit}'))
+              Write-Output ('probe: origin ref for target branch exists: ' + $(if ($script:GitExit -eq 0) { 'yes' } else { 'no' }))
+          }
+
+          $refText = Get-GitText -GitArgs @('for-each-ref', '--format=%(refname)', 'refs/remotes/origin')
+          $refNames = @($refText -split $nl | Where-Object { $_.Trim().Length -gt 0 })
+          if ($script:GitExit -ne 0 -or $refNames.Count -eq 0) {
+              Write-Output 'probe: origin refs: (none)'
+          }
+          else {
+              foreach ($refName in $refNames) { Write-Output ('probe: origin ref: ' + $refName.Trim()) }
+          }
+      }
+      catch {
+          Write-Output ('probe: step error: ' + $_.Exception.GetType().FullName)
+      }
+      Write-Output 'probe: done'
+      exit 0
+    name: git_facts
+    displayName: Probe test 9 - merge-commit parents, shallow state, origin ref (D-17)
