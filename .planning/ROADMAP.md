@@ -306,3 +306,19 @@ pending O4. The gates are listed in the Overview.
 **Deferred at:** 2026-11-19 during /gsd-verify-work 01 session completion
 **Follow-ups:**
 - [x] Test 10: Off-Windows test portability, found in the test 10 runs (not a product defect): (1) TraceRunScriptTests.A_core_fsmonitor_hook_is_never_run_by_the_script and RepoUnchangedMatrixTests.A_core_fsmonitor_hook_is_never_run_by_a_vdiff_run_or_by_the_snapshot write the hook without the execute bit, so their positive control fails on Linux and macOS and C47 is unverified off Windows (set File.SetUnixFileMode on the hook when not on Windows); (2) GitObjectReaderTests.ToplevelOrGitDir_* fail on macOS because SamePath (GitObjectReaderTests.cs:38) does not resolve /var to /private/var (deferred 2026-11-19) Closed in Phase 2 by plan 02-04 (D-11).
+
+### Phase 999.2: Follow-up — Phase 03 deferred UAT follow-up: Test 4 (BACKLOG)
+
+**Goal:** Resolve the UAT checkpoint deferred during Phase 03 verification
+**Source phase:** 03
+**Deferred at:** 2026-12-02 during /gsd-verify-work 03 session completion
+**Follow-ups:**
+- [ ] Test 4: Sidecar parse-timeout/parse-error entries stay one-sided (ModelBuilder.cs:34-39), so a type in a file the sidecar gives up on at one commit can read as added or removed. Extend the one-side exclusion to sidecar failures. Target phase 4 or 5. (deferred 2026-11-30)
+
+### Phase 999.3: Follow-up — Phase 03 deferred UAT follow-up: Test 13 (BACKLOG)
+
+**Goal:** Resolve the UAT checkpoint deferred during Phase 03 verification
+**Source phase:** 03
+**Deferred at:** 2026-12-02 during /gsd-verify-work 03 session completion
+**Follow-ups:**
+- [ ] Test 13: WR-02: TreeExporter.cs:521-547 turns any IOException (disk full, sharing violation) into a path-invalid-on-os skip and exits 0. Matches 03-05 truth 2 as written. Let disk-full fail the run in a later hardening pass. (deferred 2026-11-30)
