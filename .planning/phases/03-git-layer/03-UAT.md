@@ -3,7 +3,7 @@ status: partial
 phase: 03-git-layer
 source: [03-VERIFICATION.md]
 started: 2026-11-29T20:43:46Z
-updated: 2026-12-02T09:27:09.846Z
+updated: 2026-12-04T11:40:38.764Z
 ---
 
 ## Current Test
@@ -39,33 +39,31 @@ evidence: "Fable 5.2 evaluation 2026-11-30 at 7c700f6. Single HttpRequestMessage
 
 ### 6. UNVERIFIED-PROHIBITION (human review recommended), 03-09: 'MUST NOT treat an unreadable or malformed draft state as not-draft'. Non-authoritative verdict: upheld, with the D-22 carve-out that an absent isDraft key is not a draft. Evidence: AdoPullRequestClient.Parse (non-boolean isDraft throws), the 20-case matrix A_lookup_that_cannot_be_read_exits_one_with_a_fixed_message_and_writes_nothing.
 expected: Owner confirms, and confirms the D-22 absent-key rule against the real response body (next item).
-result: blocked
-blocked_by: third-party
-reason: "Code half verified by Fable 5.2 (2026-11-30): non-boolean isDraft throws (AdoPullRequestClient.cs:137-147), 20/20 matrix cases pass. D-22 confirmation needs the real GET body from test 8 (no ADO organisation connected)."
+result: pass
+evidence: "Code half verified by Fable 5.2 (2026-11-30): non-boolean isDraft throws (AdoPullRequestClient.cs:137-147), 20/20 matrix cases pass. Real-body half from the owner-approved ADO probe (quick task 261202-l5h, 2026-12-04, three runs on one throwaway PR): isDraft present: yes in every run, draft and published; JSON kind True/False (a boolean) every time. A non-boolean value never appeared. The D-22 absent-key rule was never exercised, because the key was never absent; it stays as designed. Run details are kept privately, off this repo (D15)."
 
 ### 7. Draft and fork detection against a real Azure DevOps organisation (03-VALIDATION manual row 1). Open a draft PR and a fork PR; queue the draft PR's build validation by hand from the PR; queue the pipeline by hand for the draft PR's branch.
 expected: Draft and fork runs exit 0 with skip.json and no thread. The by-hand build validation exits 0 with skip.json. The by-hand pipeline run has no PR variables and exits 1 with the not-a-pull-request-build message and posts nothing; SC3 holds for that shape only once Phase 9 gates on Build.Reason.
 result: blocked
 blocked_by: third-party
-reason: "Needs a real Azure DevOps organisation with a draft PR and a fork PR; none connected. Local fakes cover the paths (PrSkipTests, DraftLookupTests, PrContextTests)."
+reason: "Needs a real Azure DevOps organisation with a draft PR and a fork PR. Local fakes cover the paths (PrSkipTests, DraftLookupTests, PrContextTests). The 2026-12-04 probe ran no vdiff and no fork PR, so this waits for the Phase 9 trial."
 
 ### 8. Real REST body for D-22 and the token scope. In the real pull-request GET response, check whether isDraft is present for a draft PR and absent or false for a non-draft PR; confirm the job token can read it.
 expected: A draft PR returns isDraft true. If a draft PR's body ever lacks the key, D-22's absent-means-not-draft rule would run the analysis on a draft and must be revisited.
-result: blocked
-blocked_by: third-party
-reason: "Needs the real pullrequests/{id}?api-version=7.1 response fetched with the job token, for one draft and one non-draft PR."
+result: pass
+evidence: "ADO probe 2026-12-04 (quick task 261202-l5h). HTTP status 200 with the job token in every run. isDraft present: yes; value true while the PR was a draft, false once it was published, JSON kind True/False (a boolean). The draft body never lacked the key, so D-22 needs no revisit."
 
 ### 9. Merge-commit parent order and origin ref (03-VALIDATION manual row 2, 03-08 assumption A2). In the job log of the first connected run record git log -1 --format=%P of Build.SourceVersion and git branch -r.
 expected: Build.SourceVersion has two parents with the PR source commit second (D-17), and refs/remotes/origin/<target> exists on the agent. If the parent order differs, D-17 silently uses the origin fallback; if origin/<target> is also absent the run exits 1 with the no-target-tip message.
-result: blocked
-blocked_by: third-party
-reason: "Needs the job log of the first connected run. MergeBaseTests 22/22 cover both parent orders and the origin fallback on synthetic history."
+result: issue
+reported: "ADO probe 2026-12-04 (quick task 261202-l5h). On the existing pipeline's default checkout (fetchDepth 1): shallow repository: true; git log -1 --format=%P and rev-list --parents print no parents; parent objects present: no / no; origin ref for the target: no. The raw commit header still lists the source commit second (D-17 order holds), but vdiff on that checkout would exit 1 with the no-target-tip message. Re-run with checkout: self, fetchDepth: 0: shallow: false; both parents listed and present: yes / yes; second parent equals source commit: yes; origin ref for the target: yes. Fix belongs to Phase 9: the vdiff job must check out with fetchDepth 0 (or fetch the target branch explicitly)."
+severity: major
 
 ### 10. R-26 timing on a full-size target (03-VALIDATION manual row 3). Measure tree export time and the hunk call's time (03-04 call B) at the first connected trial.
 expected: Export and hunk call finish well inside the 5-minute P90 budget; the hunk call stays under its 5 minute and 256 MiB caps (a breach exits 1 by D-24).
 result: blocked
 blocked_by: third-party
-reason: "Needs a full-size target repository and a connected run to time the export and the hunk call."
+reason: "Needs a full-size target repository and a connected run to time the export and the hunk call. The 2026-12-04 probe ran no vdiff, so this waits for the Phase 9 trial."
 
 ### 11. Owner decision on code-review WR-03 and D-17's 'otherwise'. ComparisonResolver.ResolvePullRequest calls reader.ResolveCommit(sourceVersion) unconditionally, so a Build.SourceVersion that is not in the object store aborts with exit 1 instead of using the origin/<target> fallback. The fallback is built and tested for a merge commit whose second parent is not the source commit (MergeBaseTests.A_merge_whose_second_parent_is_another_commit_is_not_trusted_for_its_first_parent) and for Build.SourceVersion equal to the source commit (A_build_source_version_equal_to_the_source_commit_falls_back_to_the_origin_ref). The absent-merge-commit case is neither promised in the 03-08 plan nor tested.
 expected: Owner states whether 'otherwise fall back' includes an absent merge commit. If yes, change ResolvePullRequest and add a test; if no, say so in D-17 and the class comment.
@@ -102,11 +100,11 @@ evidence: "Orchestrator ran check-public-diff.sh over ee774e3..a4b4633 on 2026-1
 ## Summary
 
 total: 16
-passed: 8
-issues: 3
+passed: 10
+issues: 4
 pending: 0
 skipped: 0
-blocked: 5
+blocked: 2
 
 ## Gaps
 
@@ -171,6 +169,20 @@ blocked: 5
   missing:
     - "Validate the target branch with git's refname rules (or defer the check to the fallback path), with tests for + # @ ! and non-ASCII names; if a strict set is kept, record it in D-17 as an accepted limit"
     - "Resolve git to an absolute path from PATH once (excluding the current directory) and start that; test or guard that a git.exe in the working directory is not used"
+  debug_session: ""
+- gap_id: G-03-9
+  truth: "On the pipeline agent, Build.SourceVersion has two parents with the PR source commit second (D-17), and refs/remotes/origin/<target> exists"
+  status: failed
+  reason: "User reported: ADO probe 2026-12-04. Under fetchDepth 1 the clone is shallow, the parents and origin/<target> are absent, so vdiff would exit 1 (no-target-tip). With fetchDepth 0 every check holds."
+  severity: major
+  test: 9
+  target_phase: 9
+  root_cause: "Not a Phase 3 code defect. The existing PR pipeline checks out with fetchDepth 1, which leaves a shallow clone holding only the merge commit. The git layer's D-17 logic is correct (raw parent order matches; MergeBaseTests 22/22). The probe itself is the diagnosis."
+  artifacts:
+    - path: "pipelines/uat-probe-phase03.yml"
+      issue: "probe only; to be removed after recording. Its run 3 variant used checkout: self with fetchDepth: 0"
+  missing:
+    - "Phase 9: the vdiff job checks out with fetchDepth 0, or fetches the target branch explicitly, and a template test asserts it"
   debug_session: ""
 
 ## Deferred Follow-Ups
