@@ -4,10 +4,10 @@ current_phase: 03
 current_phase_name: Git Layer
 status: executing
 stopped_at: Phase 3 context gathered
-last_updated: "2026-12-02T15:42:33.807Z"
+last_updated: "2026-12-07T17:20:53.100Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 03 execution started
-state_head: 323ecd27cbdd1b90c8f8d54759dd24cc733d178b
+state_head: 7c1213514e8f091c71971c88783992706e8f1097
 progress:
   total_phases: 9
   completed_phases: 2
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-24)
 Phase: 03 (Git Layer) — EXECUTING
 Plan: 14 of 14
 Status: Executing Phase 03
-Last activity: 2026-12-02 - Completed quick task 261202-l5h: ADO probe pipeline for Phase 03 UAT tests 6, 8, 9 (posts nothing)
+Last activity: 2026-12-07 - Completed quick task 261207-ljp: removed the Phase 03 ADO probe pipeline and its guard tests
 
 Progress: [██░░░░░░░░] 22%
 
@@ -157,6 +157,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261202-l5h | ADO probe pipeline for Phase 03 UAT tests 6, 8, 9 (posts nothing) | 2026-12-02 | 323ecd2 | [261202-l5h-ado-probe-pipeline-for-phase-03-uat-test](./quick/261202-l5h-ado-probe-pipeline-for-phase-03-uat-test/) |
+| 261207-ljp | Phase 03 UAT follow-ups: remove the ADO probe pipeline and its guard tests (Phase 9 roadmap criterion in 0108f4c) | 2026-12-07 | 7c12135 | [261207-ljp-phase-03-uat-follow-ups-phase-9-checkout](./quick/261207-ljp-phase-03-uat-follow-ups-phase-9-checkout/) |
 
 ## Deferred Items
 
