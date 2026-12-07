@@ -274,6 +274,7 @@ Plans:
   3. A `.visualise-diffs.yml` reference and the README let someone adopt the tool in a target repository without reading the source.
   4. A trial on the target PR pipeline, run by the PO or an agent in the target organisation, shows that over 10 consecutive PR runs none extends the PR build's wall-clock and the P90 job time is under 5 minutes. The result is recorded here without target identifiers.
   5. The job runs `vdiff --pr` only when `Build.Reason` is `PullRequest`, so a hand-queued run without PR variables neither fails nor posts (carried from Phase 3 SC3, owner decision 2026-11-26).
+  6. The job checks out with full history (`- checkout: self` with `fetchDepth: 0`), or fetches the target branch explicitly, so the merge commit's parents and `origin/<target>` exist on the agent, and a template test asserts it. A depth-1 checkout leaves a shallow clone in which vdiff exits 1 with the no-target-tip message (Phase 3 UAT test 9, gap G-03-9 in `.planning/phases/03-git-layer/03-UAT.md`; owner decision 2026-12-07).
 **Plans**: TBD
 
 ## Progress
