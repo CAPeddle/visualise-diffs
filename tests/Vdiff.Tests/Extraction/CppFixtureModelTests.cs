@@ -38,6 +38,75 @@ public class CppFixtureModelTests
         }
     }
 
+    /// <summary>Every golden type that exists on a side is in that side's model (by its id, or for a rename the old id on the base side).</summary>
+    static void AssertGoldenTypesArePresent(ModelFile baseModel, ModelFile head, DiffFile golden)
+    {
+        var baseIds = baseModel.Types.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        var headIds = head.Types.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        Assert.NotEmpty(golden.Types);
+        foreach (var type in golden.Types)
+        {
+            if (type.State is not States.Added)
+            {
+                var onBase = type.RenamedFrom?.Id ?? type.Id;
+                Assert.True(baseIds.Contains(onBase), $"{type.State} {type.Id}: {onBase} is missing from the base model");
+            }
+
+            if (type.State is not States.Removed)
+            {
+                Assert.True(headIds.Contains(type.Id), $"{type.State} {type.Id} is missing from the head model");
+            }
+        }
+    }
+
+    static void AssertEveryFileIsSyntaxOnlyCpp(ModelFile model)
+    {
+        Assert.NotEmpty(model.Files);
+        Assert.All(model.Files, f =>
+        {
+            Assert.Equal(Languages.Cpp, f.Language);
+            Assert.Equal(Modes.SyntaxOnly, f.Mode);
+        });
+        var cpp = Assert.Single(model.Extraction.Languages);
+        Assert.Equal(Languages.Cpp, cpp.Language);
+        Assert.Equal(Modes.SyntaxOnly, cpp.Mode);
+        Assert.Empty(model.Unmodelled);
+    }
+
+    [Fact]
+    public void Small_cpp_models_are_syntax_only_cpp_record_the_blanked_macro_and_hold_the_golden_types()
+    {
+        WithModels("small-cpp", (baseModel, head, golden) =>
+        {
+            foreach (var model in new[] { baseModel, head })
+            {
+                AssertEveryFileIsSyntaxOnlyCpp(model);
+                Assert.Equal(["SYNTH_API"], Assert.Single(model.Extraction.Languages).MacrosBlanked);
+                Assert.All(model.Files, f => Assert.Equal(0, f.ErrorNodes));
+            }
+
+            AssertGoldenTypesArePresent(baseModel, head, golden);
+        });
+    }
+
+    [Fact]
+    public void Rename_models_are_syntax_only_cpp_and_the_moved_header_yields_the_renamed_type_in_head()
+    {
+        WithModels("rename", (baseModel, head, golden) =>
+        {
+            AssertEveryFileIsSyntaxOnlyCpp(baseModel);
+            AssertEveryFileIsSyntaxOnlyCpp(head);
+            Assert.Empty(Assert.Single(head.Extraction.Languages).MacrosBlanked);
+            AssertGoldenTypesArePresent(baseModel, head, golden);
+
+            var renamed = golden.Types.Single(t => t.State == States.Renamed);
+            Assert.Equal("class synthetic::Disc", renamed.Id);
+            Assert.Equal(renamed.HeadFile, head.Types.Single(t => t.Id == renamed.Id).File);
+            Assert.Equal(renamed.BaseFile, baseModel.Types.Single(t => t.Id == renamed.RenamedFrom!.Id).File);
+            Assert.DoesNotContain(head.Types, t => t.Id == renamed.RenamedFrom!.Id);
+        });
+    }
+
     [Fact]
     public void Extract_class_head_model_holds_exactly_the_golden_association_edge_and_the_base_model_none()
     {
