@@ -1,11 +1,11 @@
 namespace Vdiff.Core.Model;
 
 /// <summary>
-/// The side-coded unmodelled reasons of a file that could not be read on one side (D-11). The side goes
-/// into the reason as a prefix, <c>&lt;side&gt;-&lt;reason&gt;</c> (for example <c>head-symlink</c> or
-/// <c>both-case-collision</c>), so the model schema is unchanged: a reason is still free kebab-case. The
-/// reasons Phase 1 already wrote without a side (<c>non-utf8-path</c>, <c>parse-timeout</c>,
-/// <c>parse-error</c>) stay as they are and are never side-coded.
+/// The side-coded unmodelled reasons of a file that could not be read or parsed on one side (D-11, 999.2). The
+/// side goes into the reason as a prefix, <c>&lt;side&gt;-&lt;reason&gt;</c> (for example <c>head-symlink</c>,
+/// <c>both-case-collision</c> or <c>head-parse-error</c>), so the model schema is unchanged: a reason is still
+/// free kebab-case. The parse-timeout and parse-error codes are side-coded like export skips, by the pipeline once
+/// both sides are extracted. Only <c>non-utf8-path</c>, which cannot be told apart by side, stays without one.
 /// </summary>
 public static class ExclusionReasons
 {

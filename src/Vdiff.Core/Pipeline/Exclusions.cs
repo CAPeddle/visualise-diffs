@@ -105,8 +105,12 @@ public static class Exclusions
         _ => null,
     };
 
-    /// <summary>The side-coded reason for the two sides' reasons, at least one of which is not null.</summary>
-    static string CodeFor(string? baseReason, string? headReason)
+    /// <summary>
+    /// The side-coded reason for the two sides' reasons, at least one of which is not null. Export skips and an
+    /// extractor's parse failures (<c>parse-timeout</c>, <c>parse-error</c>) share this one rule, so head's reason
+    /// wins when both sides fail.
+    /// </summary>
+    internal static string CodeFor(string? baseReason, string? headReason)
     {
         var reason = headReason ?? baseReason!;
         if (reason == ExportReasons.NonUtf8Path)

@@ -345,7 +345,7 @@ target organisation is available; it must be recorded before Phase 7 closes. S3 
 **Source phase:** 03
 **Deferred at:** 2026-12-02 during /gsd-verify-work 03 session completion
 **Follow-ups:**
-- [ ] Test 4: Sidecar parse-timeout/parse-error entries stay one-sided (ModelBuilder.cs:34-39), so a type in a file the sidecar gives up on at one commit can read as added or removed. Extend the one-side exclusion to sidecar failures. Target phase 4 or 5. (deferred 2026-11-30)
+- [x] Test 4: Sidecar parse-timeout/parse-error entries stay one-sided (ModelBuilder.cs:34-39), so a type in a file the sidecar gives up on at one commit can read as added or removed. Extend the one-side exclusion to sidecar failures. Target phase 4 or 5. (deferred 2026-11-30) Closed in Phase 4 by plan 04-14.
 
 ### Phase 999.3: Follow-up — Phase 03 deferred UAT follow-up: Test 13 (BACKLOG)
 

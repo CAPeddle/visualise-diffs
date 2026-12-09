@@ -137,8 +137,8 @@ public static class TracerPipeline
         // A path git could not give as UTF-8 cannot be told apart by side, so it is unmodelled on both.
         var pathLevel = changes.Unmodelled.Where(u => scope.IsInScope(u.Path));
 
-        // The same list for both models, so the two list the same entries (the sidecar's own parse
-        // timeouts and errors, which are one-sided, are added by the model builder).
+        // The same list for both models, so the two list the same entries (an extractor's own parse
+        // timeouts and errors join it once both sides are extracted, below).
         var unmodelled = MergeByPath([.. pathLevel, .. exclusions, .. budgetExcluded]);
 
         // Each side's paths go to the first registered extractor that claims their extension; every
@@ -165,9 +165,15 @@ public static class TracerPipeline
             }
         }
 
-        // The same list for both models, so the two list the same entries; each extractor's own one-sided
-        // parse failures are added by the model builder.
-        var unmodelledEntries = unmodelled.Select(u => new UnmodelledEntry(u.Path, u.Reason)).ToList();
+        // A path an extractor gave up on at either commit is excluded from both models (999.2, R-09). This
+        // runs once, after every extractor returned both sides and before any model is built, so no model is
+        // built from a half-reconciled pair. The coded entries join the shared list; the builder then adds
+        // only the extractors' other, non-parse unmodelled entries.
+        var parseExcluded = ExcludeParseFailures(changes, scope, baseParts, headParts);
+
+        // The same list for both models, so the two list the same entries.
+        var unmodelledEntries = MergeByPath([.. unmodelled, .. parseExcluded])
+            .Select(u => new UnmodelledEntry(u.Path, u.Reason)).ToList();
 
         // Every writer and the differ read canonical order (R-23).
         var baseModel = Canonical.Canonicalise(ModelBuilder.Build(baseParts, unmodelledEntries));
@@ -255,12 +261,7 @@ public static class TracerPipeline
     static List<UnmodelledFile> BudgetExclusions(
         ChangeSet changes, ScopeFilter scope, IReadOnlyList<string> baseSkipped, IReadOnlyList<string> headSkipped)
     {
-        var partners = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var entry in changes.Entries.Where(e => e.OldPath is not null))
-        {
-            partners[entry.Path] = entry.OldPath!;
-            partners[entry.OldPath!] = entry.Path;
-        }
+        var partners = RenamePartners(changes);
 
         var sides = new Dictionary<string, (bool Base, bool Head)>(StringComparer.Ordinal);
         void Mark(string path, bool onBase, bool onHead)
@@ -293,6 +294,90 @@ public static class TracerPipeline
             ExclusionReasons.Code(
                 s.Value.Base && s.Value.Head ? ExclusionReasons.Both : s.Value.Head ? ExclusionReasons.Head : ExclusionReasons.Base,
                 ExportReasons.TotalTooLarge)))];
+    }
+
+    /// <summary>Each path of a rename pair mapped to the other path of its pair.</summary>
+    static Dictionary<string, string> RenamePartners(ChangeSet changes)
+    {
+        var partners = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in changes.Entries.Where(e => e.OldPath is not null))
+        {
+            partners[entry.Path] = entry.OldPath!;
+            partners[entry.OldPath!] = entry.Path;
+        }
+
+        return partners;
+    }
+
+    static bool IsParseFailure(string reason) =>
+        reason is CppExtractor.ReasonParseTimeout or CppExtractor.ReasonParseError;
+
+    /// <summary>
+    /// Removes every path an extractor gave up on at either commit from both sides' outputs: its files, every type
+    /// whose <c>File</c> or any <c>Files</c> entry is such a path, and the extractor's uncoded entry. The paths come
+    /// back as unmodelled files whose reason is side-coded by <see cref="Exclusions.CodeFor"/> (head's reason wins
+    /// when both sides failed), for the caller to list in both models. The other path of a rename pair is excluded
+    /// with it, as for a budget skip: left in, it would read as a removed or added type. The items of both lists are
+    /// replaced in place.
+    /// </summary>
+    static List<UnmodelledFile> ExcludeParseFailures(
+        ChangeSet changes, ScopeFilter scope, List<ExtractorOutput> baseParts, List<ExtractorOutput> headParts)
+    {
+        var partners = RenamePartners(changes);
+        var failures = new Dictionary<string, (string? Base, string? Head)>(StringComparer.Ordinal);
+
+        void Mark(string path, string reason, bool onBase)
+        {
+            var paths = new List<string> { path };
+            if (partners.TryGetValue(path, out var partner) && scope.IsInScope(partner))
+            {
+                paths.Add(partner);
+            }
+
+            foreach (var p in paths)
+            {
+                failures.TryGetValue(p, out var seen);
+                var existing = onBase ? seen.Base : seen.Head;
+                if (existing is null || string.CompareOrdinal(reason, existing) < 0)
+                {
+                    failures[p] = onBase ? (reason, seen.Head) : (seen.Base, reason);
+                }
+            }
+        }
+
+        foreach (var u in baseParts.SelectMany(p => p.Unmodelled).Where(u => IsParseFailure(u.Reason)))
+        {
+            Mark(u.Path, u.Reason, onBase: true);
+        }
+
+        foreach (var u in headParts.SelectMany(p => p.Unmodelled).Where(u => IsParseFailure(u.Reason)))
+        {
+            Mark(u.Path, u.Reason, onBase: false);
+        }
+
+        if (failures.Count == 0)
+        {
+            return [];
+        }
+
+        ExtractorOutput Strip(ExtractorOutput part) => part with
+        {
+            Files = [.. part.Files.Where(f => !failures.ContainsKey(f.Path))],
+            Types = [.. part.Types.Where(t => !failures.ContainsKey(t.File) && !(t.Files?.Any(failures.ContainsKey) ?? false))],
+            Unmodelled = [.. part.Unmodelled.Where(u => !IsParseFailure(u.Reason))],
+        };
+
+        for (var i = 0; i < baseParts.Count; i++)
+        {
+            baseParts[i] = Strip(baseParts[i]);
+        }
+
+        for (var i = 0; i < headParts.Count; i++)
+        {
+            headParts[i] = Strip(headParts[i]);
+        }
+
+        return [.. failures.Select(f => new UnmodelledFile(f.Key, Exclusions.CodeFor(f.Value.Base, f.Value.Head)))];
     }
 
     /// <summary>One entry per path, the ordinally first code when a path repeats, in ordinal path order.</summary>
