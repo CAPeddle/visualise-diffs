@@ -1,3 +1,4 @@
+using Vdiff.Core.Config;
 using Vdiff.Core.Diff;
 using Vdiff.Core.Extraction;
 using Vdiff.Core.Git;
@@ -11,9 +12,21 @@ namespace Vdiff.Core.Pipeline;
 /// whitespace-blind hunks as internal records for Phase 5; no output file or schema reads them (D-18).
 /// <paramref name="BaseExport"/> and <paramref name="HeadExport"/> are what each side's export wrote and
 /// skipped; the command line counts the skips outside the analysed scope from them.
+/// <paramref name="Config"/> is the effective configuration (the base commit's <c>.visualise-diffs.yml</c>
+/// merged with the command line) and <paramref name="Scope"/> the scope built from it.
+/// <paramref name="Notes"/> are fixed-text stdout lines (LF-terminated, no paths) the command line prints after the run.
 /// </summary>
 public sealed record PipelineResult(
-    ModelFile Base, ModelFile Head, DiffFile Diff, RunMeta Meta, ChangeSet Changes, ExportResult BaseExport, ExportResult HeadExport);
+    ModelFile Base,
+    ModelFile Head,
+    DiffFile Diff,
+    RunMeta Meta,
+    ChangeSet Changes,
+    ExportResult BaseExport,
+    ExportResult HeadExport,
+    EffectiveConfig Config,
+    ScopeFilter Scope,
+    IReadOnlyList<string> Notes);
 
 /// <summary>
 /// The tracer pipeline (D-10): both trees are listed and exported into the given tree roots, the
@@ -23,6 +36,13 @@ public sealed record PipelineResult(
 /// sidecar only through the exported trees (D-01, D-03). The pipeline resolves no ids and writes
 /// only into the tree roots it is given, never into the repository, so a test can drive it
 /// without the command line.
+/// <para>
+/// Its settings come from <c>.visualise-diffs.yml</c> in the base commit's exported tree, read right after
+/// the base export and merged with the command line's lists (D-03, D-05). The head tree never reaches the
+/// settings, so a PR cannot change how its own diff is drawn. In pull request mode the base tree is the
+/// comparison base the history step selected, so a config change on the target branch after that base takes
+/// effect on the next pull request.
+/// </para>
 /// </summary>
 public static class TracerPipeline
 {
@@ -35,8 +55,8 @@ public static class TracerPipeline
         string baseId,
         string headId,
         TreeRoots roots,
-        ScopeFilter scope,
-        IReadOnlyList<string> blank,
+        IReadOnlyList<string> cliInclude,
+        IReadOnlyList<string> cliBlank,
         SidecarCommand command,
         SidecarLimits limits,
         long maxSidecarInputBytes = MaxSidecarInputBytes,
@@ -50,7 +70,8 @@ public static class TracerPipeline
 
         // Every changed path, in every scope (D-20), is exported before any unchanged file when a size or
         // count limit bites (D-08); a rename contributes both of its paths.
-        var priorityPaths = new HashSet<string>(StringComparer.Ordinal);
+        // The config path is a priority path too, so a size or count limit never skips it ahead of unchanged files.
+        var priorityPaths = new HashSet<string>(StringComparer.Ordinal) { ConfigLoader.FileName };
         foreach (var entry in changes.Entries)
         {
             priorityPaths.Add(entry.Path);
@@ -62,6 +83,14 @@ public static class TracerPipeline
 
         var baseExport = exporter.Export(baseListing, roots.BaseRoot, ExportLimits.Default, priorityPaths);
         var headExport = exporter.Export(headListing, roots.HeadRoot, ExportLimits.Default, priorityPaths);
+
+        // D-03: the settings come from the base tree only. A config that is in the base tree but was not exported
+        // fails here (D-04); the head tree's copy, if any, is never read.
+        var loaded = ConfigLoader.Load(baseListing, baseExport, cliInclude, cliBlank);
+        var config = loaded.Config;
+        var blank = config.Blank;
+        var scope = new ScopeFilter(config.Include);
+        IReadOnlyList<string> notes = loaded.Note is null ? [] : [loaded.Note];
 
         // Only changed, in-scope C++ files are extracted, each side from its own exported tree (D-10).
         // A side is read only when it is a regular file in scope, at its own path: a rename's base side at the
@@ -123,7 +152,7 @@ public static class TracerPipeline
                 ]),
             ]);
 
-        return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta, changes, baseExport, headExport);
+        return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta, changes, baseExport, headExport, config, scope, notes);
     }
 
     static bool IsModeOnlyChange(ChangeEntry entry) =>

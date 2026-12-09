@@ -7,7 +7,6 @@ using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Core.Pipeline;
-using Vdiff.Core.Scope;
 using Vdiff.Tests.Support;
 
 namespace Vdiff.Tests.Git;
@@ -76,7 +75,7 @@ public class UnreadableSideTests
     {
         using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees-" + Guid.NewGuid().ToString("N")), _ => null);
         return TracerPipeline.Run(
-            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, new ScopeFilter(), [],
+            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
             _sidecar.Command, SidecarLimits.Default, maxSidecarInputBytes ?? TracerPipeline.MaxSidecarInputBytes);
     }
 

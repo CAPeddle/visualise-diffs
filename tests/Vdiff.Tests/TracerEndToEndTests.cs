@@ -5,7 +5,6 @@ using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Core.Pipeline;
-using Vdiff.Core.Scope;
 using Vdiff.Tests.Support;
 
 namespace Vdiff.Tests;
@@ -149,7 +148,7 @@ public class TracerEndToEndTests
             reader.ResolveCommit(baseId),
             reader.ResolveCommit(headId),
             workspace.Roots,
-            new ScopeFilter(),
+            [],
             [],
             _sidecar.Command,
             SidecarLimits.Default);
