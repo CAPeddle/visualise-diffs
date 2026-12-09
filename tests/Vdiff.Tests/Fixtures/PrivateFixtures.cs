@@ -26,6 +26,10 @@ public static class PrivateFixtures
     public const string FixturesDirVariable = "VDIFF_FIXTURES_DIR";
     public const string OutVariable = "VDIFF_PRIVATE_OUT";
 
+    /// <summary>The refusal for a private fixture whose config holds a key that cannot travel as a flag (T-04-13).</summary>
+    public const string ConfigRefusal =
+        "a private fixture's config may hold only include and blank; other keys come from the clone's .visualise-diffs.yml";
+
     const string Pass = "PASS";
     const string Pending = "PENDING";
     const string Fail = "FAIL";
@@ -44,10 +48,18 @@ public static class PrivateFixtures
     /// <summary>
     /// Runs the CLI on one private fixture with this repository's root protected, so the CLI itself refuses an
     /// <c>--out</c> inside it, and judges the outputs. The caller must not log the outcomes' mismatch diffs.
+    /// Only <c>include</c> and <c>blank</c> reach the run, as flags; a config that sets any other key is refused
+    /// before the run starts, because the clone's own committed <c>.visualise-diffs.yml</c> supplies those.
     /// </summary>
+    /// <exception cref="FixtureException">The config holds a key other than include and blank.</exception>
     public static (IReadOnlyList<FixtureOutcome> Outcomes, FixtureRun Run) RunShape(LoadedFixture f, string outDir, string repoRoot)
     {
-        var args = FixtureHarness.CliArguments(f, f.File.Repo!, f.File.Base!, f.File.Head!, outDir);
+        if (f.File.Config is { Exclude: not null } or { DefaultExclusions: not null } or { Csharp: not null } or { CppCli: not null })
+        {
+            throw new FixtureException(ConfigRefusal, null);
+        }
+
+        var args = FixtureHarness.CliArguments(f, f.File.Repo!, f.File.Base!, f.File.Head!, outDir, configAsFlags: true);
         FixtureRun run;
         using (new EnvironmentScope(new Dictionary<string, string?> { [CliApp.ProtectedDirectoriesVariable] = repoRoot }))
         {
