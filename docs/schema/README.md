@@ -138,9 +138,21 @@ suffixed, and adding a file never renumbers another definition.
 
 **`cpp` and `cpp-cli`** (separator `::`).
 
-- The kind is `class`, `struct`, `union` or `enum`. In a C++/CLI file a `ref class` or a native
-  class is `class`, a `value class` is `struct`, an `interface class` is `interface` and an
-  `enum class` is `enum`.
+- The kind is `class`, `struct`, `union`, `enum` or `interface`. In a C++/CLI file a `ref class` or
+  a native class is `class`; a `ref struct`, a `value class` and a `value struct` are `struct`;
+  an `interface class` and an `interface struct` are `interface`; and an `enum class` or an
+  `enum struct` is `enum`.
+- Lane. In a C++/CLI file a type goes to the `cpp-cli` lane when it is a `ref`, `value` or
+  `interface` type, when it is an `enum class` or `enum struct`, or when it is a native type with a
+  member declared with `gcroot<` or a `^` handle. Every other type in the file stays `cpp`.
+- Member access. The members of an `interface class` or an `interface struct` are `public`. A
+  `ref class` and a `value class` default to `private`, a `ref struct` and a `value struct` to
+  `public`, as for a native `class` and `struct`.
+- A C++/CLI `property` or `event` is a member of kind `property` or `event`. Its key is its name
+  and its signature starts with the keyword (`property int Count`), as written.
+- Not modelled: a `generic` type, a `delegate` declaration and a `!Name` finalizer. Each one adds
+  1 to the file's `error_nodes`, so the file reads as partial; it never makes the file `timeout`
+  or `error`.
 - The `scope` is the enclosing namespaces joined by `::` (`shop::billing`). An anonymous namespace
   is named `(anonymous)` and an inline namespace by its own name.
 - A nested type's scope is its enclosing type's fqn (`struct n::Outer::Inner`).

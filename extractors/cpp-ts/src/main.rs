@@ -350,6 +350,58 @@ mod tests {
         assert_eq!(empty["features"], serde_json::json!(["clr"]));
     }
 
+    /// The error nodes the parse of the normalised copy alone reports for `text`.
+    fn parse_error_nodes(text: &str) -> usize {
+        let n = clr::normalise(text.as_bytes());
+        let mut parser = Parser::new();
+        parser.set_language(&tree_sitter_cpp::LANGUAGE.into()).expect("grammar");
+        let (_, tree) = extract::parse_bounded(&mut parser, &n.bytes, Duration::from_secs(10));
+        extract::count_error_nodes(tree.expect("a tree").root_node())
+    }
+
+    #[test]
+    fn clr_each_unmodelled_construct_adds_one_error_node_and_the_file_stays_ok() {
+        let samples: [&str; 3] = [
+            "generic<typename T> ref class G {};\nref class After { int a; };\n",
+            "delegate void D(int);\nref class After { int a; };\n",
+            "ref class W { public: W(); !W(); int a; };\n",
+        ];
+        for text in samples {
+            let value = clr_response(&[("u.h", text.as_bytes(), true)]);
+            let file = &value["files"][0];
+            assert_eq!(file["status"], "ok", "{text}");
+            let reported = file["error_nodes"].as_u64().expect("number") as usize;
+            assert_eq!(reported, parse_error_nodes(text) + 1, "{text}: {file}");
+        }
+    }
+
+    #[test]
+    fn clr_a_clean_clr_file_reports_zero_error_nodes() {
+        let text = "public ref class W sealed : public B { public: property int N; event System::EventHandler^ E; };\n\
+                    value struct P { int a; };\ninterface class I { void F(); };\nenum class C { X };\n";
+        let value = clr_response(&[("w.h", text.as_bytes(), true)]);
+        assert_eq!(value["files"][0]["status"], "ok");
+        assert_eq!(value["files"][0]["error_nodes"], 0, "{}", value["files"][0]);
+        assert_eq!(value["files"][0]["types"].as_array().expect("types").len(), 4);
+    }
+
+    #[test]
+    fn clr_a_file_past_its_deadline_is_a_timeout_and_a_clr_file_is_never_an_error_for_its_nodes() {
+        let big = "ref class A { int x; };\n".repeat(200_000).into_bytes();
+        let input = {
+            let mut header = format!(
+                "{{\"schema\":\"vdiff-cpp-ts-request/v0\",\"parse_budget_ms\":1,\"files\":[{{\"path\":\"big.h\",\"len\":{},\"clr\":true}}]}}\n",
+                big.len()
+            )
+            .into_bytes();
+            header.extend_from_slice(&big);
+            header
+        };
+        let value: serde_json::Value = serde_json::from_str(&response_text(&input)).expect("JSON");
+        assert_eq!(value["files"][0]["status"], "timeout");
+        assert_eq!(value["files"][0]["types"].as_array().expect("types").len(), 0);
+    }
+
     #[test]
     fn clr_a_file_is_marked_per_file_not_per_request() {
         let value = clr_response(&[
