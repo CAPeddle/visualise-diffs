@@ -240,7 +240,7 @@ impl Walk<'_> {
         let mut cursor = container.walk();
         for child in container.children(&mut cursor) {
             match child.kind() {
-                "class_specifier" | "struct_specifier" => self.collect_type(child, depth),
+                "class_specifier" | "struct_specifier" | "union_specifier" => self.collect_type(child, depth),
                 "enum_specifier" => self.collect_enum(child),
                 "namespace_definition" => {
                     if let Some(body) = child.child_by_field_name("body") {
@@ -257,7 +257,11 @@ impl Walk<'_> {
                 // in itself, and a type specifier it holds is counted by `collect_type`, so it is
                 // not a level. Without this a member of a type sitting at the cap would count as a
                 // skipped subtree of its own.
-                "declaration" | "type_definition" | "field_declaration" => self.collect(child, depth),
+                "type_definition" => match anonymous_typedef(child, self.src) {
+                    Some((spec, name)) => self.collect_named(spec, name, depth),
+                    None => self.collect(child, depth),
+                },
+                "declaration" | "field_declaration" => self.collect(child, depth),
                 "declaration_list" | "field_declaration_list" | "template_declaration" | "linkage_specification"
                 | "ERROR" => self.collect(child, depth + 1),
                 kind if PREPROC_KINDS.contains(&kind) => self.collect(child, depth + 1),
@@ -267,16 +271,24 @@ impl Walk<'_> {
     }
 
     fn collect_type(&mut self, spec: Node, depth: usize) {
-        // A forward declaration has no body and an unnamed struct has no name: neither is a type.
-        let (Some(name_node), Some(body)) = (spec.child_by_field_name("name"), spec.child_by_field_name("body"))
-        else {
-            return;
-        };
-        let is_class = spec.kind() == "class_specifier";
+        // A forward declaration has no body and an unnamed struct has no name: neither is a type here (an
+        // unnamed one under a typedef is reached through `anonymous_typedef`).
+        let Some(name_node) = spec.child_by_field_name("name") else { return };
         let name = collapse(&text(name_node, self.src));
-        let members = members_of(body, self.src, if is_class { "private" } else { "public" }, &mut self.skipped);
+        self.collect_named(spec, name, depth);
+    }
+
+    /// A class, struct or union specifier with a body, under `name`.
+    fn collect_named(&mut self, spec: Node, name: String, depth: usize) {
+        let Some(body) = spec.child_by_field_name("body") else { return };
+        let (kind, default_access) = match spec.kind() {
+            "class_specifier" => ("class", "private"),
+            "union_specifier" => ("union", "public"),
+            _ => ("struct", "public"),
+        };
+        let members = members_of(body, self.src, default_access, &name, &mut self.skipped);
         self.out.push(TypeInfo {
-            kind: if is_class { "class" } else { "struct" },
+            kind,
             name: name.clone(),
             scope: self.scope.join("::"),
             bases: base_names(spec, self.src),
@@ -368,16 +380,48 @@ fn base_names(spec: Node, src: &[u8]) -> Vec<String> {
     bases
 }
 
-fn members_of(body: Node, src: &[u8], default_access: &'static str, skipped: &mut usize) -> Vec<MemberInfo> {
+fn members_of(
+    body: Node,
+    src: &[u8],
+    default_access: &'static str,
+    owner: &str,
+    skipped: &mut usize,
+) -> Vec<MemberInfo> {
     let mut out = Vec::new();
     let mut access = default_access;
-    member_items(body, src, &mut access, &mut out, 0, skipped);
+    // A constructor is named like its class: the last `::` segment, without template arguments.
+    let owner = owner.split('<').next().unwrap_or(owner);
+    let owner = owner.rsplit("::").next().unwrap_or(owner).trim();
+    member_items(body, src, owner, &mut access, &mut out, 0, skipped);
     out
+}
+
+/// A macro call in a class body (`DECLARE_THING(W)`), which the grammar reads as something that is not a
+/// member. Two shapes are measured: a declaration with no type specifier whose name is neither the
+/// class's, a destructor's nor an operator's (`DECLARE_THING(W);`), and a declaration whose only
+/// declarator is parenthesised, because the macro name was read as its type (`DECLARE_THING(W) int n;`).
+fn is_macro_call(decl: Node, owner: &str, src: &[u8]) -> bool {
+    let mut cursor = decl.walk();
+    let declarators: Vec<Node> = decl.children_by_field_name("declarator", &mut cursor).collect();
+    let [declarator] = declarators.as_slice() else { return false };
+    if decl.child_by_field_name("type").is_some() {
+        return declarator.kind() == "parenthesized_declarator";
+    }
+    match resolve(*declarator, src, 0) {
+        Some(resolved) => {
+            resolved.kind == "method"
+                && resolved.name != owner
+                && !resolved.name.starts_with('~')
+                && !resolved.name.starts_with("operator")
+        }
+        None => false,
+    }
 }
 
 fn member_items(
     container: Node,
     src: &[u8],
+    owner: &str,
     access: &mut &'static str,
     out: &mut Vec<MemberInfo>,
     depth: usize,
@@ -399,12 +443,17 @@ fn member_items(
                 };
             }
             "field_declaration" | "declaration" | "function_definition" => {
-                declaration_members(child, child, "", false, src, *access, out)
+                // Not a member; counted, so the file is labelled as not fully read.
+                if is_macro_call(child, owner, src) {
+                    *skipped += 1;
+                } else {
+                    declaration_members(child, child, "", false, src, *access, out)
+                }
             }
             "type_definition" => declaration_members(child, child, "", true, src, *access, out),
             "alias_declaration" => alias_member(child, child, "", src, *access, out),
             "template_declaration" => template_member(child, src, *access, out),
-            kind if PREPROC_KINDS.contains(&kind) => member_items(child, src, access, out, depth + 1, skipped),
+            kind if PREPROC_KINDS.contains(&kind) => member_items(child, src, owner, access, out, depth + 1, skipped),
             _ => {}
         }
     }
@@ -500,7 +549,7 @@ fn declaration_members(
     // body stays out of the signature of the variable.
     let skip = decl
         .child_by_field_name("type")
-        .filter(|t| matches!(t.kind(), "class_specifier" | "struct_specifier" | "enum_specifier"))
+        .filter(|t| matches!(t.kind(), "class_specifier" | "struct_specifier" | "union_specifier" | "enum_specifier"))
         .and_then(|t| t.child_by_field_name("body"))
         .map(|b| (b.start_byte(), b.end_byte()));
 
@@ -546,6 +595,24 @@ fn declaration_members(
         }
         out.push(item);
     }
+}
+
+/// A `typedef` of an anonymous class, struct or union with a body: the specifier and the name the typedef
+/// gives it, which is its first plain declarator (`typedef struct {...} *P, T;` is `T`), else the first
+/// declarator's name. A named specifier keeps its own name, so it is not handled here.
+fn anonymous_typedef<'t>(typedef: Node<'t>, src: &[u8]) -> Option<(Node<'t>, String)> {
+    let spec = typedef
+        .child_by_field_name("type")
+        .filter(|t| matches!(t.kind(), "class_specifier" | "struct_specifier" | "union_specifier"))
+        .filter(|t| t.child_by_field_name("name").is_none() && t.child_by_field_name("body").is_some())?;
+    let mut cursor = typedef.walk();
+    let declarators: Vec<Node> = typedef.children_by_field_name("declarator", &mut cursor).collect();
+    let name = declarators
+        .iter()
+        .find(|d| d.kind() == "type_identifier")
+        .map(|d| collapse(&text(*d, src)))
+        .or_else(|| declarators.first().and_then(|d| resolve(*d, src, 0)).map(|r| r.name))?;
+    Some((spec, name))
 }
 
 /// The text of a declaration's `type` node, cut from the source buffer and whitespace-collapsed. A
@@ -1243,9 +1310,127 @@ mod tests {
     }
 
     #[test]
-    fn unions_are_not_extracted() {
-        let types = extract("union U { int a; float b; };\nstruct S { union { int c; float d; } u; int e; };\n");
+    fn harden_a_named_union_is_a_union_with_public_fields() {
+        let t = the_only_type("union U { int a; float b; };\n");
+        assert_eq!((t.kind, t.name.as_str()), ("union", "U"));
+        assert_eq!(members(&t), ["public field a", "public field b"]);
+    }
+
+    #[test]
+    fn harden_an_unnamed_union_declared_with_a_variable_is_still_not_a_type() {
+        let types = extract("struct S { union { int c; float d; } u; int e; };\n");
         assert_eq!(ids(&types), ["struct S"]);
+        assert_eq!(members(&types[0]), ["public field u", "public field e"]);
+    }
+
+    #[test]
+    fn harden_a_nested_union_takes_the_enclosing_struct_as_its_scope() {
+        let types = extract("namespace n { struct S { union U { int a; }; typedef union { int b; } V; }; }\n");
+        assert_eq!(ids(&types), ["struct n::S", "union n::S::U", "union n::S::V"]);
+        assert_eq!(types[1].scope, "n::S");
+    }
+
+    #[test]
+    fn harden_a_union_declared_with_a_variable_keeps_its_body_out_of_the_signature() {
+        let types = extract("struct S { union In { int a; } inst; };\n");
+        assert_eq!(ids(&types), ["struct S", "union S::In"]);
+        assert_eq!(member(&types[0], "inst").signature, "union In inst");
+    }
+
+    #[test]
+    fn harden_a_typedef_of_an_anonymous_struct_is_the_struct_under_the_typedef_name() {
+        let types = extract("typedef struct { int x; } Point;\nclass After { int z; };\n");
+        assert_eq!(ids(&types), ["struct Point", "class After"]);
+        assert_eq!(members(&types[0]), ["public field x"]);
+        assert_eq!(types[0].start_byte, 8, "the span is the specifier's, as for a named type");
+    }
+
+    #[test]
+    fn harden_a_typedef_of_an_anonymous_class_or_union_is_named_by_the_typedef() {
+        let types = extract("typedef union { int a; } V;\ntypedef class { int p; } K;\n");
+        assert_eq!(ids(&types), ["union V", "class K"]);
+        assert_eq!(members(&types[1]), ["private field p"]);
+    }
+
+    #[test]
+    fn harden_a_typedef_with_a_pointer_declarator_first_is_named_by_the_first_plain_one() {
+        let types = extract("typedef struct { int x; } *PPoint, Point2;\n");
+        assert_eq!(ids(&types), ["struct Point2"]);
+    }
+
+    #[test]
+    fn harden_a_named_typedef_of_a_struct_keeps_the_struct_name() {
+        let types = extract("typedef struct P { int a; } Q;\n");
+        assert_eq!(ids(&types), ["struct P"]);
+    }
+
+    #[test]
+    fn harden_an_anonymous_typedef_inside_a_class_is_a_nested_type() {
+        let types = extract("class A { typedef struct { int q; } Tag_t; int x; };\n");
+        assert_eq!(ids(&types), ["class A", "struct A::Tag_t"]);
+    }
+
+    /// The count `process_file` reports: parse errors plus skipped subtrees.
+    fn error_count(source: &str) -> usize {
+        let mut parser = cpp_parser();
+        let (_, tree) = parse_bounded(&mut parser, source.as_bytes(), Duration::from_secs(10));
+        let root = tree.expect("a tree");
+        let root = root.root_node();
+        count_error_nodes(root) + extract_with_skips(root, source.as_bytes()).1
+    }
+
+    #[test]
+    fn harden_a_macro_call_in_a_class_body_is_no_member_and_adds_an_error_node() {
+        let with = "class W { DECLARE_THING(W) int n; };\n";
+        let t = the_only_type(with);
+        assert_eq!(members(&t), ["private field n"]);
+        assert!(error_count(with) > error_count("class W { int n; };\n"), "{}", error_count(with));
+    }
+
+    #[test]
+    fn harden_a_macro_call_ended_by_a_semicolon_is_no_member_and_counts_exactly_one() {
+        let with = "class W { DECLARE_THING(W); int n; };\n";
+        let t = the_only_type(with);
+        assert_eq!(members(&t), ["private field n"]);
+        assert_eq!(error_count(with), error_count("class W { int n; };\n") + 1);
+    }
+
+    #[test]
+    fn harden_every_macro_call_adds_one() {
+        let base = error_count("class W { int n; };\n");
+        assert_eq!(error_count("class W { A(W); B(1, 2); int n; };\n"), base + 2);
+        assert_eq!(error_count("class W { public: C(W); };\n"), base + 1);
+    }
+
+    #[test]
+    fn harden_constructors_destructors_and_operators_stay_members() {
+        let t = the_only_type(
+            "class W { public: W(int); explicit W(double d) : x_(d) {} ~W(); operator int() const;\n\
+             bool operator==(const W&) const; W& operator=(const W&) = default; int x_; };\n",
+        );
+        assert_eq!(
+            members(&t),
+            [
+                "public method W(int)",
+                "public method W(double d)",
+                "public method ~W()",
+                "public method operator int() const",
+                "public method operator==(const W&) const",
+                "public method operator=(const W&)",
+                "public field x_"
+            ]
+        );
+        assert_eq!(error_count("class W { public: W(int); ~W(); operator int() const; };\n"), 0);
+    }
+
+    #[test]
+    fn harden_constructors_of_a_nested_scoped_or_templated_class_stay_members() {
+        let types = extract(
+            "struct Outer { struct Inner { Inner(); }; };\ntemplate <class T> class Box { Box(T t); };\ntemplate <> struct Sp<int> { Sp(); };\n",
+        );
+        assert_eq!(members(&types[1]), ["public method Inner()"]);
+        assert_eq!(members(&types[2]), ["private method Box(T t)"]);
+        assert_eq!(members(&types[3]), ["public method Sp()"]);
     }
 
     #[test]
@@ -1257,14 +1442,6 @@ mod tests {
             ids(&types),
             ["struct First", "struct First::Nested", "enum Second", "class n::Third", "enum n::Third::E3"]
         );
-    }
-
-    #[test]
-    fn known_gap_a_typedef_of_an_anonymous_struct_yields_no_type() {
-        // D-11 / C36: labelled limitation, not fixed in Phase 1. The rest of the file is extracted.
-        let types = extract("typedef struct { int a; } Name;\nclass After { int z; };\n");
-        assert_eq!(ids(&types), ["class After"]);
-        assert!(types.iter().all(|t| t.name != "Name"));
     }
 
     #[test]
