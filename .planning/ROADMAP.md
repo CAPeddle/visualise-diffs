@@ -211,7 +211,7 @@ Plans:
   3. In the cross-stack fixture the scanner places the C++/CLI wrapper type in its own "managed wrapper" lane (the managed-type declarations and `gcroot<>` members listed in R-08).
   4. Every target-specific setting (include/exclude globs, C# projects, macros to blank) is read from `.visualise-diffs.yml`, and the default exclusions (tests opt-in, `*.Designer.cs`, generated files, build output, vendored and `dist/` trees) apply unless the config overrides them.
   5. Every language and file is labelled `semantic`, `syntax-only` or `scanner`; each fallback has a stated reason; files that could not be modelled are listed; C++ is always `syntax-only`; no partial extraction is presented as complete.
-**Plans**: 4/15 plans executed in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
+**Plans**: 6/15 plans executed in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
 
 Plans:
 **Wave 1**
@@ -223,8 +223,8 @@ Plans:
 - [x] 04-04-PLAN.md — Wave 2: the extractor seam with one pipeline entry point, per-language labels (R-09)
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 04-05-PLAN.md — Wave 3: default exclusions and the scope decision; fixtures configured through the file (R-03, R-02)
-- [ ] 04-06-PLAN.md — Wave 3: association edges for plain fields; unions, typedefs, empty and encoding cases (R-05, R-09)
+- [x] 04-05-PLAN.md — Wave 3: default exclusions and the scope decision; fixtures configured through the file (R-03, R-02)
+- [x] 04-06-PLAN.md — Wave 3: association edges for plain fields; unions, typedefs, empty and encoding cases (R-05, R-09)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 04-07-PLAN.md — Wave 4: C# through Roslyn, syntax-only end to end: minimal project reader, one walker, UTF-8 spans (R-06, R-07, R-09)
@@ -322,7 +322,7 @@ target organisation is available; it must be recorded before Phase 7 closes. S3 
 | 1. Offline Tracer | 18/18 | Complete    | 2026-11-19 |
 | 2. Model Contract and Fixture Harness | 13/13 | Complete    | 2026-11-24 |
 | 3. Git Layer | 14/14 | In Progress | - |
-| 4. Extractors | 4/15 | In Progress | - |
+| 4. Extractors | 6/15 | In Progress | - |
 | 5. Differ | 0/TBD | Not started | - |
 | 6. Node Selector | 0/TBD | Not started | - |
 | 7. Renderers | 0/TBD | Not started | - |
