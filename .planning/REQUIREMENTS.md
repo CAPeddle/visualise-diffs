@@ -21,7 +21,7 @@ roadmap) and have no counterpart in that file yet.
 
 - [ ] **SPK-01**: Spike S1 recorded — Mermaid `classDiagram` + `classDef` rendering in ADO PR comments/descriptions tested; renderer default and trailing member-tag format fixed (closes O3; gates U8, U9)
 - [x] **SPK-02**: Spike S2 recorded as ADR-001 — C++ tree-sitter packaging chosen (.NET binding vs Rust sidecar with `tree-sitter` 0.27 + `tree-sitter-cpp`) on package size, Linux install, speed, macro blanking (gates U3)
-- [ ] **SPK-03**: Spike S3 recorded — C# extraction runner decided (Roslyn against reference assemblies; Ubuntu vs Windows per D18; reframing pending, see O4 in PROJECT.md) (gates U4, R26 runner)
+- [ ] **SPK-03**: Spike S3 recorded — C# extraction runner decided (Roslyn against reference assemblies; reframed 2026-12-08 by O4: local semantic quality on the development laptop, see D-09; the runner choice moves to the Phase 9 trial) (gates U4, R26 runner)
 
 ### Model and harness
 
@@ -149,8 +149,8 @@ Phases are defined in `.planning/ROADMAP.md`. Each requirement maps to exactly o
   TRC requirements cover only what the tracer itself delivers.
 - SPK-02 is owned by Phase 1: ADR-001 is Accepted (Rust sidecar) and is the basis of the
   tracer's C++ extraction.
-- SPK-03 is owned by Phase 4 (attached to the C# plan) and is on hold pending PO decision
-  O4 (see PROJECT.md); the PO's reading of O4 is not yet confirmed.
+- SPK-03 is owned by Phase 4 (attached to the C# plan) and was reframed when O4 was decided
+  on 2026-12-08 (see PROJECT.md).
 - SPK-01 is owned by Phase 8. It is a manual spike with no code dependency, so it can run
   at any time, and it must be recorded before Phase 7 closes.
 

@@ -75,7 +75,7 @@ traceability; where they differ, `docs/requirements/requirements.md` wins.
 - **Tech stack**: C#/.NET 10 CLI `vdiff`, Roslyn in-process; every extractor emits `vdiff-model/v1` JSON (D14)
 - **C++ parsing**: tree-sitter syntax-only in the MVP; no home-grown parser (D11)
 - **In-scope code**: builds only on Windows (.vcxproj) and macOS (Xcode) (D9)
-- **Runner**: separate job; Ubuntu default with Windows fallback (D18) — see open question O4 below
+- **Runner**: separate job; Ubuntu default with Windows fallback (D18) — see open question O4 below (decided 2026-12-08)
 - **Time**: 20-minute hard timeout, P90 under 5 minutes, never extends the PR build's wall-clock (R26)
 - **Safety**: never block a PR; exit 0 on publish or skip, 1 on tool failure (R27)
 - **Privacy**: no posting to ADO or external renderers with target content without explicit PO approval
@@ -86,7 +86,9 @@ traceability; where they differ, `docs/requirements/requirements.md` wins.
   (`docs/spikes/S1-mermaid-in-ado-pr.md`) closes it; gates U8.
 - **O4** — The PO said (2026-11-16) that S3's premise came from a mis-report and that the
   target C# is built on Windows. The wording here is an interpretation, not yet confirmed.
-  The effect on S3 and on the Ubuntu-default runner (R26, D18) waits for a PO decision.
+  Decided 2026-12-08: the first C# pass runs on the development laptop against a local
+  clone; S3 is reframed to measure local semantic quality (D-09); the Ubuntu-default runner
+  question (R26, D18) is settled by the Phase 9 trial.
   Update 2026-11-16: asked again, the PO named a local Windows clone of the target as the
   first-pass test repository. Read as: the first pass runs locally on Windows, where the
   target builds, and the Ubuntu-runner question is deferred until after that pass. This

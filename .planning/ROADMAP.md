@@ -22,7 +22,7 @@ trial. Each stage is verified against the five synthetic fixtures before the nex
 
 **Gates and parallelism:**
 - SPK-02 (S2) is recorded in Phase 1 as ADR-001 (Accepted: Rust sidecar). The tracer is built on it, and it also gates the C++ extractor plan in Phase 4.
-- SPK-03 (S3) is owned by Phase 4 and attached to the C# plan. It gates that plan and the runner choice in Phase 9. **S3 is on hold pending PO decision O4** (see Phase 4).
+- SPK-03 (S3) is owned by Phase 4 and attached to the C# plan. It gates that plan. S3 was reframed when the PO decided O4 on 2026-12-08: it measures local semantic C# quality on the development laptop against a local clone (D-09), and the runner choice moves to the Phase 9 trial.
 - SPK-01 (S1) is owned by Phase 8. It is a manual run of the synthetic sample on a scratch PR with no code dependency, so it can run at any time. It must be recorded before Phase 7 closes, because it confirms the renderer default and the trailing member-tag format, and it gates the PR-thread renderer default in Phase 8. Local Mermaid rendering is not gated by it.
 - Phase 4 delivers U3, U4 and U5 as 15 plans in 8 waves; plans run in parallel only where they share no file (see Phase 4). O4 is decided (the C# first pass runs on the development machine); 04-03 records it.
 
@@ -43,7 +43,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Offline Tracer** - Run `vdiff` offline against a local git repository, commit to commit, and write C++ model, diff, Mermaid and HTML outputs (completed 2026-11-19)
 - [x] **Phase 2: Model Contract and Fixture Harness** - Fix `vdiff-model/v1` and a golden-fixture harness with five synthetic fixtures (completed 2026-11-24)
 - [ ] **Phase 3: Git Layer** - Resolve head and merge-base from PR variables, list changes, skip draft and fork PRs
-- [ ] **Phase 4: Extractors** - Extract C++ (tree-sitter), C# (Roslyn) and C++/CLI (scanner) into the model with honest mode labels, and record the C# runner decision (S3, on hold)
+- [ ] **Phase 4: Extractors** - Extract C++ (tree-sitter), C# (Roslyn) and C++/CLI (scanner) into the model with honest mode labels, and record the C# runner decision (S3 reframed 2026-12-08)
 - [ ] **Phase 5: Differ** - Turn two models into tagged type, member and edge states with scored rename matching
 - [ ] **Phase 6: Node Selector** - Pick changed types plus greyed 1-hop neighbours under the 25-node cap, or degrade to text
 - [ ] **Phase 7: Renderers** - Render Mermaid, PNG and the offline HTML report
@@ -203,11 +203,11 @@ Plans:
 **Requirements**: R-02, R-03, R-05, R-06, R-07, R-08, R-09, SPK-03
 **Plan units**: U3, U4, U5, delivered as 15 plans in 8 waves (see Plans below): a foundation stage first, because all three units edit the same pipeline, model-builder and schema files, then the language plans in parallel wherever they share no file
   - C++ plan (U3): hardens the Phase 1 tracer's sidecar and blanking pass; gated by SPK-02 / ADR-001, recorded in Phase 1.
-  - C# plan (U4): opens with the S3 record (SPK-03) and is gated by it, **on hold pending PO decision O4** (see criterion 2).
+  - C# plan (U4): opens with the S3 record (SPK-03), reframed by O4 (see criterion 2).
   - C++/CLI scanner plan (U5): not gated.
 **Success Criteria** (what must be TRUE):
   1. C++ classes, structs, enums, nested types, bases and members with access sections are extracted syntax-only (templates kept as names), after the macros configured in `.visualise-diffs.yml` are blanked in a length-preserving way so source spans stay valid. Synthetic C++ fixtures pass, and a private sample checked in the target organisation shows at least 95% of members correct.
-  2. C# files are listed from `.csproj` compile items (SDK-style and legacy), and types, members, accessibility, partials and generics are extracted with Roslyn from the project file and the target framework's reference assemblies, with no MSBuild or Visual Studio. When references are insufficient the extractor falls back to syntax-only and reports the unresolved-symbol count and the reason. Synthetic C# fixtures pass and the output is deterministic. The S3 record (SPK-03) states which runner (Ubuntu or Windows, per D18) extracts C# with Roslyn against reference assemblies. **ON HOLD pending PO decision O4**: the PO said (2026-11-16) that S3's premise came from a mis-report and that the target C# is built on Windows. That reading is not yet confirmed. Do not assume the plan's original Ubuntu type-count test still applies; the question is reframed once O4 is decided. The C++ and C++/CLI plans, and Phases 1 to 3, are not blocked by it.
+  2. C# files are listed from `.csproj` compile items (SDK-style and legacy), and types, members, accessibility, partials and generics are extracted with Roslyn from the project file and the target framework's reference assemblies, with no MSBuild or Visual Studio. When references are insufficient the extractor falls back to syntax-only and reports the unresolved-symbol count and the reason. Synthetic C# fixtures pass and the output is deterministic. The S3 record (SPK-03) states the method and decision for local semantic quality measured on the development laptop against a local clone (D-09); which agent runner extracts C# (Ubuntu or Windows, D18) is decided by the Phase 9 trial.
   3. In the cross-stack fixture the scanner places the C++/CLI wrapper type in its own "managed wrapper" lane (the managed-type declarations and `gcroot<>` members listed in R-08).
   4. Every target-specific setting (include/exclude globs, C# projects, macros to blank) is read from `.visualise-diffs.yml`, and the default exclusions (tests opt-in, `*.Designer.cs`, generated files, build output, vendored and `dist/` trees) apply unless the config overrides them.
   5. Every language and file is labelled `semantic`, `syntax-only` or `scanner`; each fallback has a stated reason; files that could not be modelled are listed; C++ is always `syntax-only`; no partial extraction is presented as complete.
@@ -297,7 +297,7 @@ Plans:
 
 ### Phase 9: Pipeline Template and Trial
 **Goal**: A target repository can adopt the tool as a separate, advisory pipeline job that never blocks a PR or lengthens its build, and that claim is measured.
-**Depends on**: Phase 8; SPK-03 (Phase 4) for the runner choice (**on hold pending PO decision O4**)
+**Depends on**: Phase 8; the Phase 9 trial decides the C# runner (D18), informed by the SPK-03 record (Phase 4)
 **Requirements**: R-26, R-27, ACC-03
 **Plan units**: U10
 **Success Criteria** (what must be TRUE):
@@ -315,8 +315,7 @@ Plans:
 Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9. Phase 1 (the offline
 tracer) comes first and Phase 2 depends on it. S1 (Phase 8) and S3 (Phase 4) are decision
 records, not code. S1 has no code dependency and can run whenever the PO or an agent in the
-target organisation is available; it must be recorded before Phase 7 closes. S3 is on hold
-pending O4. The gates are listed in the Overview.
+target organisation is available; it must be recorded before Phase 7 closes. S3 was reframed when O4 was decided (2026-12-08). The gates are listed in the Overview.
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
