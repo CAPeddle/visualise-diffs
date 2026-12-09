@@ -162,7 +162,7 @@ pub struct FileResult {
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct TypeInfo {
-    /// "class", "struct", "interface" or "enum".
+    /// "class", "struct", "union", "interface" or "enum".
     pub kind: &'static str,
     pub name: String,
     /// Enclosing namespaces then enclosing types, joined with `::`; empty at global scope.
@@ -188,6 +188,10 @@ pub struct MemberInfo {
     pub access: &'static str,
     pub key: String,
     pub signature: String,
+    /// For a member of kind "field": the text of the declaration's type node, cut from the original
+    /// bytes and whitespace-collapsed (`Formatter`, `gcroot<System::Object^>`). Omitted otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field_type: Option<String>,
     pub start_byte: usize,
     pub end_byte: usize,
     pub start_line: usize,

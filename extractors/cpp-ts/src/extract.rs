@@ -196,6 +196,7 @@ fn apply_member_markers(t: &mut TypeInfo, original: &[u8], markers: &[(usize, &'
         let at = markers.partition_point(|x| x.0 < m.start_byte);
         if let Some(&(_, kind)) = markers.get(at).filter(|x| x.0 < m.end_byte) {
             m.kind = kind;
+            m.field_type = None;
             continue;
         }
         let Some(&(offset, kind)) = at.checked_sub(1).and_then(|i| markers.get(i)) else { continue };
@@ -208,6 +209,7 @@ fn apply_member_markers(t: &mut TypeInfo, original: &[u8], markers: &[(usize, &'
             continue;
         }
         m.kind = kind;
+        m.field_type = None;
         m.signature = cut_on_char_boundary(format!("{kind} {}", m.signature), MAX_SIGNATURE_BYTES);
         let lines_back = original[offset..m.start_byte].iter().filter(|&&b| b == b'\n').count();
         m.start_line -= lines_back;
@@ -336,6 +338,7 @@ fn enumerators(container: Node, src: &[u8], depth: usize, skipped: &mut usize, o
                     kind: "enumerator",
                     access: "none",
                     signature: cut_on_char_boundary(collapse(&text(child, src)), MAX_SIGNATURE_BYTES),
+                    field_type: None,
                     start_byte: child.start_byte(),
                     end_byte: child.end_byte(),
                     start_line: child.start_position().row + 1,
@@ -456,6 +459,7 @@ fn member(
         access,
         key,
         signature: cut_on_char_boundary(signature, MAX_SIGNATURE_BYTES),
+        field_type: None,
         start_byte: span.start_byte(),
         end_byte: span.end_byte(),
         start_line: span.start_position().row + 1,
@@ -516,6 +520,8 @@ fn declaration_members(
     // declarator, so `n_` and `m_` do not both carry the whole declaration as their signature.
     let shared_prefix = collapsed_without(src, decl.start_byte(), declarators[0].start_byte(), skip);
 
+    let field_type = declared_type(decl, src);
+
     for declarator in &declarators {
         let Some(resolved) = resolve(*declarator, src, 0) else { continue };
         let signature = if declarators.len() == 1 {
@@ -534,8 +540,27 @@ fn declaration_members(
             format!("{shared_prefix} {own}")
         };
         let (kind, key) = if alias { ("alias", resolved.name.clone()) } else { (resolved.kind, resolved.key) };
-        out.push(member(resolved.name, key, kind, access, with_header(header, signature), span));
+        let mut item = member(resolved.name, key, kind, access, with_header(header, signature), span);
+        if item.kind == "field" {
+            item.field_type = field_type.clone();
+        }
+        out.push(item);
     }
+}
+
+/// The text of a declaration's `type` node, cut from the source buffer and whitespace-collapsed. A
+/// class, struct, union or enum specifier gives its name (`struct Tag t;` is `Tag`; an unnamed one
+/// gives nothing), never its body. The declarators (`*`, `&`) and cv-qualifiers are not in the type
+/// node, so `const Formatter* f` is `Formatter`.
+fn declared_type(decl: Node, src: &[u8]) -> Option<String> {
+    let node = decl.child_by_field_name("type")?;
+    let written = if matches!(node.kind(), "class_specifier" | "struct_specifier" | "union_specifier" | "enum_specifier") {
+        text(node.child_by_field_name("name")?, src)
+    } else {
+        text(node, src)
+    };
+    let written = cut_on_char_boundary(collapse(&written), MAX_SIGNATURE_BYTES);
+    (!written.is_empty()).then_some(written)
 }
 
 struct Resolved {
@@ -1190,6 +1215,34 @@ mod tests {
     }
 
     #[test]
+    fn field_type_is_the_declared_type_of_a_field_and_absent_on_other_members() {
+        let t = the_only_type("class R { Formatter formatter; int n; void print(); };\n");
+        assert_eq!(member(&t, "formatter").field_type.as_deref(), Some("Formatter"));
+        assert_eq!(member(&t, "n").field_type.as_deref(), Some("int"));
+        assert_eq!(member(&t, "print()").field_type, None);
+    }
+
+    #[test]
+    fn field_type_leaves_out_qualifiers_and_declarators_and_keeps_template_arguments() {
+        let t = the_only_type(
+            "class R { const Formatter* a; Formatter& b; std::vector<Formatter>  c;\n\
+             ns::Formatter d; struct Tag e; struct { int z; } f; };\n",
+        );
+        assert_eq!(member(&t, "a").field_type.as_deref(), Some("Formatter"));
+        assert_eq!(member(&t, "b").field_type.as_deref(), Some("Formatter"));
+        assert_eq!(member(&t, "c").field_type.as_deref(), Some("std::vector<Formatter>"));
+        assert_eq!(member(&t, "d").field_type.as_deref(), Some("ns::Formatter"));
+        assert_eq!(member(&t, "e").field_type.as_deref(), Some("Tag"));
+        assert_eq!(member(&t, "f").field_type, None);
+    }
+
+    #[test]
+    fn field_type_of_an_alias_and_an_enumerator_is_absent() {
+        let t = the_only_type("class R { using Item = int; typedef int Handle; };\n");
+        assert!(t.members.iter().all(|m| m.field_type.is_none()), "{:?}", members(&t));
+    }
+
+    #[test]
     fn unions_are_not_extracted() {
         let types = extract("union U { int a; float b; };\nstruct S { union { int c; float d; } u; int e; };\n");
         assert_eq!(ids(&types), ["struct S"]);
@@ -1544,6 +1597,15 @@ mod clr_extract {
     fn clr_a_property_on_an_interface_is_public() {
         let t = the_only("interface class IHas { property int Size; };");
         assert_eq!(members(&t), ["public property Size"]);
+    }
+
+    #[test]
+    fn clr_field_type_keeps_the_handle_in_the_original_text_and_is_absent_on_properties() {
+        let t = the_only("ref class W { System::Object^ o; gcroot<System::Object^> payload; property int Count; };");
+        let by_key = |key: &str| t.members.iter().find(|m| m.key == key).unwrap_or_else(|| panic!("{key}"));
+        assert_eq!(by_key("payload").field_type.as_deref(), Some("gcroot<System::Object^>"));
+        assert_eq!(by_key("o").field_type.as_deref(), Some("System::Object"));
+        assert_eq!(by_key("Count").field_type, None);
     }
 
     #[test]
