@@ -1,9 +1,12 @@
+using System.Text;
 using Vdiff.Core;
 using Vdiff.Core.Cli;
+using Vdiff.Core.Config;
 using Vdiff.Core.Process;
 using Vdiff.Tests.Contract;
 using Vdiff.Tests.Support;
 using Xunit.Sdk;
+using YamlDotNet.Serialization;
 
 namespace Vdiff.Tests.Fixtures;
 
@@ -32,17 +35,42 @@ public static class FixtureHarness
     public const string DiffOutput = "diff";
     public const string SummaryOutput = "summary";
 
+    static readonly ISerializer ConfigSerializer = new SerializerBuilder()
+        .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull)
+        .Build();
+
     /// <summary>
-    /// Builds the fixture repository: every base file committed as <c>base</c>, then every base file absent
-    /// from head deleted and every head file written, committed as <c>head</c>. The bytes are copied exactly
-    /// as stored and the identity and dates are fixed by <see cref="SyntheticRepo"/>, so commit ids are
-    /// deterministic. The caller disposes the repository.
+    /// The bytes of the <c>.visualise-diffs.yml</c> a fixture's <c>config:</c> section is written as: the Core
+    /// schema's own aliases, absent keys omitted, UTF-8 without a byte order mark, LF line endings on every platform.
+    /// </summary>
+    public static byte[] ConfigFileBytes(VdiffConfig config) =>
+        new UTF8Encoding(false).GetBytes(ConfigSerializer.Serialize(config).Replace("\r\n", "\n", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Builds the fixture repository: a fixture with a <c>config:</c> section gets it as <c>.visualise-diffs.yml</c>
+    /// at the root of the base commit and, unchanged, of the head commit (so the change set never lists it and the
+    /// run reads it through the same base-tree loader as a real run, D-03); then every base file committed as
+    /// <c>base</c>, then every base file absent from head deleted and every head file written, committed as
+    /// <c>head</c>. The bytes are copied exactly as stored and the identity and dates are fixed by
+    /// <see cref="SyntheticRepo"/>, so commit ids are deterministic. The caller disposes the repository.
+    /// A head tree that carries its own <c>.visualise-diffs.yml</c> overwrites the head copy, which the run must
+    /// ignore; a base tree that carries one next to a <c>config:</c> section is refused as ambiguous.
     /// </summary>
     public static (SyntheticRepo Repo, string BaseId, string HeadId) BuildSyntheticRepo(LoadedFixture f)
     {
+        if (f.File.Config is not null && f.BaseTree.Any(t => string.Equals(t.RelativePath, ConfigLoader.FileName, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException("a fixture with a config section must not also carry a base tree " + ConfigLoader.FileName);
+        }
+
         var repo = new SyntheticRepo();
         try
         {
+            if (f.File.Config is { } config)
+            {
+                repo.Write(ConfigLoader.FileName, ConfigFileBytes(config));
+            }
+
             foreach (var file in f.BaseTree)
             {
                 repo.Write(file.RelativePath, file.Bytes);
@@ -71,10 +99,21 @@ public static class FixtureHarness
         }
     }
 
-    /// <summary>The CLI arguments for a fixture: the four required ones, then every include and blank entry in file order.</summary>
-    public static IReadOnlyList<string> CliArguments(LoadedFixture f, string repoDir, string baseRef, string headRef, string outDir)
+    /// <summary>
+    /// The CLI arguments for a fixture: the required ones, then, when <paramref name="configAsFlags"/> is true,
+    /// every include and blank entry in file order. A synthetic fixture passes false: its config reaches the run as
+    /// the <c>.visualise-diffs.yml</c> in the base commit. A private fixture passes true: its clone's own base
+    /// commit cannot carry the fixture's settings, so only include and blank travel, as flags (D-05).
+    /// </summary>
+    public static IReadOnlyList<string> CliArguments(
+        LoadedFixture f, string repoDir, string baseRef, string headRef, string outDir, bool configAsFlags)
     {
         var args = new List<string> { "--repo", repoDir, "--base", baseRef, "--head", headRef, "--out", outDir };
+        if (!configAsFlags)
+        {
+            return args;
+        }
+
         foreach (var glob in f.File.Config?.Include ?? [])
         {
             args.Add("--include");
@@ -144,7 +183,7 @@ public static class FixtureHarness
         using (repo)
         {
             var outDir = Path.Combine(repo.Root, "fixture-out");
-            var run = RunCli(CliArguments(f, repo.RepoDir, baseId, headId, outDir), outDir);
+            var run = RunCli(CliArguments(f, repo.RepoDir, baseId, headId, outDir, configAsFlags: false), outDir);
             var outcomes = Evaluate(f, run);
 
             IReadOnlyList<string> accepted = [];

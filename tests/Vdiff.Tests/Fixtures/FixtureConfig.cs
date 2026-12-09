@@ -1,6 +1,9 @@
+using Vdiff.Core.Config;
+
 namespace Vdiff.Tests.Fixtures;
 
-// The fixture.yml document (D-05, D-13, D-18). These are plain mutable classes because YamlDotNet fills
+// The fixture.yml document (D-05, D-13, D-18). Its config section is the Core VdiffConfig type, the same schema
+// and the same strict key check as a real run's .visualise-diffs.yml (D-03). These are plain mutable classes because YamlDotNet fills
 // public setters; the keys are the snake_case spellings of the property names (shape, description, config,
 // expected, repo, base, head; include, blank; diff, summary; state, due). Every key may be absent here so that
 // a missing one reaches FixtureLoader as an empty string or null and gets a fixed message, rather than a
@@ -11,18 +14,11 @@ public sealed class FixtureFile
 {
     public string Shape { get; set; } = "";
     public string Description { get; set; } = "";
-    public FixtureSettings? Config { get; set; }
+    public VdiffConfig? Config { get; set; }
     public ExpectedOutputs Expected { get; set; } = null!;
     public string? Repo { get; set; }
     public string? Base { get; set; }
     public string? Head { get; set; }
-}
-
-/// <summary>The tool configuration a fixture runs with: only the keys the CLI has today.</summary>
-public sealed class FixtureSettings
-{
-    public List<string>? Include { get; set; }
-    public List<string>? Blank { get; set; }
 }
 
 /// <summary>The two outputs a fixture has goldens for.</summary>

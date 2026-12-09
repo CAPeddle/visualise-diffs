@@ -62,7 +62,11 @@ expected:
   never fetches a missing object. A clone made that way for an earlier private run has to be replaced.
 - `base` and `head` are full commit ids (40 hex digits).
 - `config.include` and `config.blank` are optional and carry the same meaning as the CLI's `--include` and
-  `--blank` options.
+  `--blank` options; the runner passes them as those flags. A private fixture's `config` may hold only these two
+  keys: any other key (`exclude`, `default_exclusions`, `csharp`, `cpp_cli`) makes that shape FAIL with the fixed
+  message "a private fixture's config may hold only include and blank; other keys come from the clone's
+  .visualise-diffs.yml", written to the shape's `error.txt`. Every other setting comes from the clone's own
+  committed `.visualise-diffs.yml` in its base commit, the same file a real run reads.
 - `expected.diff` and `expected.summary` each have a `state` (`pending` or `green`) and a `due` phase number.
   A `pending` output must differ from its expected file; a `green` output must match it byte for byte.
 - Unknown keys fail the load. The load error is fixed text and never quotes the file.

@@ -44,9 +44,9 @@ its blanking.
 ```yaml
 shape: small-cpp            # must equal the directory name
 description: "..."          # 1 to 300 characters
-config:                     # optional: only the keys the CLI has today
-  include: ["include/**"]   # --include globs
-  blank: [SYNTH_API]        # --blank macro names
+config:                     # optional: any .visualise-diffs.yml key (see below)
+  include: ["include/**"]   # include globs
+  blank: [SYNTH_API]        # macro names the C++ sidecar blanks
 expected:
   diff:
     state: pending          # pending or green
@@ -57,8 +57,16 @@ expected:
 ```
 
 The private-only keys `repo`, `base` and `head` belong to private fixtures and are described in
-`docs/how-to/private-fixtures.md`; a synthetic fixture must not have them. Phase 4 adds config keys (for
-example package-pin rules and the C++/CLI lane) when the `.visualise-diffs.yml` reader exists.
+`docs/how-to/private-fixtures.md`; a synthetic fixture must not have them.
+
+The `config` section is the same schema as a real run's `.visualise-diffs.yml`, parsed by the same type with the
+same strict key check. Synthetic fixtures accept any `.visualise-diffs.yml` key (`include`, `exclude`, `blank`,
+`default_exclusions`, `csharp`, `cpp_cli`), and the harness writes the section into both the base and the head
+commit as `.visualise-diffs.yml` with identical bytes, so a fixture run reads its settings through the base-tree
+loader exactly as a real run does and no flag carries them. A fixture whose `head/` tree carries its own
+`.visualise-diffs.yml` shows that a head-side edit is ignored; a fixture must not also carry one in `base/`.
+Private fixtures accept only `include` and `blank` (passed as CLI flags); every other setting comes from the
+clone's own committed `.visualise-diffs.yml` in its base commit.
 
 ## The ratchet
 

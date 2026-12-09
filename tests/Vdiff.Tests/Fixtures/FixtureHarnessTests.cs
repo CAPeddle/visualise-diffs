@@ -243,6 +243,144 @@ public class FixtureHarnessTests(ITestOutputHelper output)
         }
     }
 
+    // ---- the config section travels as .visualise-diffs.yml (D-03, R-02) ----
+
+    const string BlankConfig = "config:\n  blank:\n    - SYNTH_API\n";
+
+    static Dictionary<string, string> ExportHeader(params string[] fields) => new()
+    {
+        ["include/a.h"] = "#pragma once\nclass SYNTH_API Alpha {\npublic:\n" + string.Concat(fields.Select(f => $"    int {f};\n")) + "};\n",
+    };
+
+    static readonly System.Text.Json.JsonSerializerOptions ModelReadOptions =
+        new() { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower };
+
+    static Vdiff.Core.Model.ModelFile ReadModel(string outDir, string side) =>
+        System.Text.Json.JsonSerializer.Deserialize<Vdiff.Core.Model.ModelFile>(
+            File.ReadAllText(Path.Combine(outDir, side + ".model.json")), ModelReadOptions)!;
+
+    [Fact]
+    public void A_synthetic_fixture_writes_its_config_as_the_same_file_in_both_commits_and_passes_no_flags()
+    {
+        using var fixtures = new TempFixtures();
+        var dir = fixtures.Add("small-cpp", Yaml(config: BlankConfig), ExportHeader("x"), ExportHeader("x", "y"), EmptyGoldens());
+        var loaded = FixtureLoader.Load(dir, FixtureKind.Synthetic);
+
+        var (repo, baseId, headId) = FixtureHarness.BuildSyntheticRepo(loaded);
+        using (repo)
+        {
+            var baseBlob = repo.Git("rev-parse", baseId + ":.visualise-diffs.yml").Trim();
+            var headBlob = repo.Git("rev-parse", headId + ":.visualise-diffs.yml").Trim();
+            Assert.Equal(baseBlob, headBlob);
+            Assert.DoesNotContain(".visualise-diffs.yml", repo.Git("diff", "--name-only", baseId, headId));
+            Assert.Equal(
+                "blank:\n- SYNTH_API\n",
+                repo.Git("show", baseId + ":.visualise-diffs.yml").Replace("\r\n", "\n", StringComparison.Ordinal));
+
+            var args = FixtureHarness.CliArguments(loaded, repo.RepoDir, baseId, headId, "out", configAsFlags: false);
+            Assert.DoesNotContain("--blank", args);
+            Assert.DoesNotContain("--include", args);
+        }
+    }
+
+    [Fact]
+    public void A_head_side_edit_of_the_config_is_ignored_and_the_base_file_still_blanks_the_macro()
+    {
+        using var fixtures = new TempFixtures();
+        var head = ExportHeader("x", "y");
+        head[".visualise-diffs.yml"] = "blank: []\n";
+        var dir = fixtures.Add("small-cpp", Yaml(config: BlankConfig), ExportHeader("x"), head, EmptyGoldens());
+        var loaded = FixtureLoader.Load(dir, FixtureKind.Synthetic);
+
+        var (repo, baseId, headId) = FixtureHarness.BuildSyntheticRepo(loaded);
+        using (repo)
+        {
+            var outDir = Path.Combine(repo.Root, "fresh");
+            var run = FixtureHarness.RunCli(FixtureHarness.CliArguments(loaded, repo.RepoDir, baseId, headId, outDir, configAsFlags: false), outDir);
+
+            Assert.Equal(0, run.ExitCode);
+            Assert.Equal("", run.Stderr);
+            Assert.Equal(["SYNTH_API"], ReadModel(outDir, "head").Extraction.Languages[0].MacrosBlanked);
+            Assert.Equal(["SYNTH_API"], ReadModel(outDir, "base").Extraction.Languages[0].MacrosBlanked);
+        }
+    }
+
+    [Fact]
+    public void A_synthetic_fixture_accepts_any_config_key_the_real_file_accepts()
+    {
+        using var fixtures = new TempFixtures();
+        var config = "config:\n  exclude:\n    - \"x/**\"\n  default_exclusions:\n    tests: false\n";
+        var dir = fixtures.Add("small-cpp", Yaml(config: config), ExportHeader("x"), ExportHeader("x", "y"), EmptyGoldens());
+
+        var loaded = FixtureLoader.Load(dir, FixtureKind.Synthetic);
+
+        Assert.Equal(["x/**"], loaded.File.Config!.Exclude);
+        Assert.False(loaded.File.Config.DefaultExclusions!.Tests);
+        var text = System.Text.Encoding.UTF8.GetString(FixtureHarness.ConfigFileBytes(loaded.File.Config));
+        Assert.Equal("exclude:\n- x/**\ndefault_exclusions:\n  tests: false\n", text);
+    }
+
+    [Fact]
+    public void An_unknown_key_in_a_fixture_config_fails_the_load_with_the_strict_key_error()
+    {
+        using var fixtures = new TempFixtures();
+        var dir = fixtures.Add("small-cpp", Yaml(config: "config:\n  excludes:\n    - x\n"), ExportHeader("x"), ExportHeader("x"), EmptyGoldens());
+
+        var e = Assert.Throws<FixtureException>(() => FixtureLoader.Load(dir, FixtureKind.Synthetic));
+
+        Assert.Equal(NotValid, e.Message);
+    }
+
+    // ---- private fixtures keep include and blank as flags and refuse the rest (T-04-13) ----
+
+    static readonly DateOnly PrivateDate = new(2026, 12, 9);
+
+    /// <summary>A stand-in clone built from a synthetic twin, and a private fixtures directory naming it; both under temporary roots.</summary>
+    string WritePrivateFixture(TempFixtures fixtures, TempFixtures twinHolder, string config, out Support.SyntheticRepo repo)
+    {
+        var twinDir = twinHolder.Add("small-cpp", Yaml(), ExportHeader("x"), ExportHeader("x", "y"), EmptyGoldens());
+        var (twinRepo, baseId, headId) = FixtureHarness.BuildSyntheticRepo(FixtureLoader.Load(twinDir, FixtureKind.Synthetic));
+        repo = twinRepo;
+        var identity = "repo: '" + repo.RepoDir + "'\nbase: " + baseId + "\nhead: " + headId + "\n";
+        return fixtures.Add("small-cpp", Yaml(top: identity, config: config), null, null, EmptyGoldens());
+    }
+
+    [Fact]
+    public void A_private_fixture_with_a_key_other_than_include_and_blank_is_refused_with_the_fixed_message()
+    {
+        using var fixtures = new TempFixtures();
+        using var twins = new TempFixtures();
+        using var privateOut = new TempFixtures();
+        WritePrivateFixture(fixtures, twins, "config:\n  exclude:\n    - \"x/**\"\n", out var repo);
+        using var clone = repo;
+
+        var result = PrivateFixtures.Run(fixtures.Root, privateOut.Root, Support.RepoRoot.Find(), PrivateDate, _ => null);
+
+        Assert.False(result.Passed);
+        Assert.Equal(["small-cpp: FAIL 2026-12-09"], result.Lines);
+        Assert.Contains(PrivateFixtures.ConfigRefusal, File.ReadAllText(Path.Combine(privateOut.Root, "small-cpp", "error.txt")));
+        Assert.False(File.Exists(Path.Combine(privateOut.Root, "small-cpp", "out", "diff.json")));
+    }
+
+    [Fact]
+    public void A_private_fixture_with_include_and_blank_runs_with_those_values_as_flags()
+    {
+        using var fixtures = new TempFixtures();
+        using var twins = new TempFixtures();
+        using var privateOut = new TempFixtures();
+        var dir = WritePrivateFixture(
+            fixtures, twins, "config:\n  include:\n    - \"include/**\"\n  blank:\n    - SYNTH_API\n", out var repo);
+        using var clone = repo;
+        var loaded = FixtureLoader.Load(dir, FixtureKind.Private);
+
+        var args = FixtureHarness.CliArguments(loaded, loaded.File.Repo!, loaded.File.Base!, loaded.File.Head!, "out", configAsFlags: true);
+        var (_, run) = PrivateFixtures.RunShape(loaded, Path.Combine(privateOut.Root, "out"), Support.RepoRoot.Find());
+
+        Assert.Equal(["--include", "include/**", "--blank", "SYNTH_API"], args.Skip(8));
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal("", run.Stderr);
+    }
+
     [Fact]
     public void A_missing_golden_is_FAIL_while_the_other_output_is_still_judged()
     {
@@ -712,7 +850,7 @@ public class FixtureHarnessTests(ITestOutputHelper output)
 
         Assert.All(outcomes, o => Assert.Equal("FAIL", o.Row.Status));
         Assert.Contains(log, l => l.Contains("exit code 1", StringComparison.Ordinal));
-        Assert.Contains(log, l => l.Contains("--blank", StringComparison.Ordinal));
+        Assert.Contains(log, l => l.Contains("blank in .visualise-diffs.yml", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -890,7 +1028,7 @@ public class FixtureHarnessTests(ITestOutputHelper output)
         using (repo)
         {
             var outDir = Path.Combine(repo.Root, "fresh");
-            var run = FixtureHarness.RunCli(FixtureHarness.CliArguments(loaded, repo.RepoDir, baseId, headId, outDir), outDir);
+            var run = FixtureHarness.RunCli(FixtureHarness.CliArguments(loaded, repo.RepoDir, baseId, headId, outDir, configAsFlags: false), outDir);
             Assert.Equal(0, run.ExitCode);
             foreach (var name in new[] { OutputWriter.DiffJsonFile, OutputWriter.MermaidFile })
             {
