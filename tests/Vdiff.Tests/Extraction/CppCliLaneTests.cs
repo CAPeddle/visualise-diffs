@@ -66,6 +66,9 @@ public class CppCliLaneTests
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
         var exit = CliApp.Run(["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], stdout, stderr);
+
+        // Every successful run's outputs, including a file with one entry per language, validate against the schemas.
+        Assert.True(exit != 0 || FixtureHarness.SchemaGate(repo.OutDir), "the outputs fail their schema");
         return exit == 0
             ? new Outcome(
                 exit, stderr.ToString(),
@@ -245,9 +248,9 @@ public class CppCliLaneTests
                 ["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], stdout, stderr);
 
             Assert.Equal(0, exit);
-            // Two items on each of the two sides.
-            Assert.Contains(CppExtractor.UnresolvedItemsNote(4), stdout.ToString());
-            Assert.Equal(1, stdout.ToString().Split(CppExtractor.UnresolvedItemsNote(4)).Length - 1);
+            // Two unusable items in a project both sides hold: one line, the count of one side.
+            Assert.Equal(1, stdout.ToString().Split("C++/CLI project item(s) could not be resolved").Length - 1);
+            Assert.Contains(CppExtractor.UnresolvedItemsNote(2), stdout.ToString());
         }
     }
 

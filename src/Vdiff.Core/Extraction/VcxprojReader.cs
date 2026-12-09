@@ -78,7 +78,7 @@ public static class VcxprojReader
         var isClr = document.Descendants()
             .Where(e => e.Name.LocalName == "PropertyGroup")
             .SelectMany(g => g.Elements())
-            .Any(e => e.Name.LocalName == "CLRSupport" && IsClrSupport(e.Value));
+            .Any(e => e.Name.LocalName == "CLRSupport" && IsClrSupport(OwnText(e)));
 
         var skipped = 0;
         foreach (var item in document.Descendants().Where(e => e.Name.LocalName is "ClInclude" or "ClCompile"))
@@ -90,7 +90,7 @@ public static class VcxprojReader
             }
 
             var managed = isClr || item.Elements().Any(e => e.Name.LocalName == "CompileAsManaged"
-                && string.Equals(e.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase));
+                && string.Equals(OwnText(e).Trim(), "true", StringComparison.OrdinalIgnoreCase));
             foreach (var entry in include.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
                 var resolved = Resolve(projectDirectory, entry);
@@ -107,6 +107,13 @@ public static class VcxprojReader
 
         return skipped;
     }
+
+    /// <summary>
+    /// The text directly inside an element. <see cref="XElement.Value"/> concatenates the text of every descendant by
+    /// recursion, so a project of deeply nested elements (well under the size cap) would overflow the stack; an
+    /// element that holds child elements is not a plain value in any case.
+    /// </summary>
+    static string OwnText(XElement element) => string.Concat(element.Nodes().OfType<XText>().Select(t => t.Value));
 
     static bool IsClrSupport(string value)
     {

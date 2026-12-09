@@ -40,7 +40,7 @@ public sealed class CppExtractor : IExtractor
             new ToolVersion("tree-sitter-cpp", _treeSitterCpp),
         ]);
 
-    /// <summary>The run note for project items the C++/CLI candidate search could not use (both sides together); one line, a count only.</summary>
+    /// <summary>The run note for project items the C++/CLI candidate search could not use; one line, a count only.</summary>
     public static string UnresolvedItemsNote(int count) =>
         $"vdiff: {count.ToString(System.Globalization.CultureInfo.InvariantCulture)} C++/CLI project item(s) could not be resolved\n";
 
@@ -51,8 +51,10 @@ public sealed class CppExtractor : IExtractor
         _treeSitter = headResponse.TreeSitter;
         _treeSitterCpp = headResponse.TreeSitterCpp;
 
-        // Both sides get the same line, so the pipeline's duplicate drop leaves one.
-        IReadOnlyList<string> notes = baseSkipped + headSkipped > 0 ? [UnresolvedItemsNote(baseSkipped + headSkipped)] : [];
+        // The larger side's count, not the sum: a project both sides hold unchanged counts once. Both sides get
+        // the same line, so the pipeline's duplicate drop leaves one.
+        var skipped = Math.Max(baseSkipped, headSkipped);
+        IReadOnlyList<string> notes = skipped > 0 ? [UnresolvedItemsNote(skipped)] : [];
         return (baseOutput with { Notes = notes }, headOutput with { Notes = notes });
     }
 

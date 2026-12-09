@@ -256,6 +256,24 @@ public class VcxprojReaderTests : IDisposable
     }
 
     [Fact]
+    public void Elements_nested_sixty_thousand_deep_inside_a_value_element_neither_crash_the_reader_nor_count_as_a_value()
+    {
+        // Two copies of about 420 KB, under the cap together. Reading an element's text through its descendants
+        // would recurse once per level.
+        const int depth = 60_000;
+        var nested = string.Concat(Enumerable.Repeat("<a>", depth)) + "true" + string.Concat(Enumerable.Repeat("</a>", depth));
+        var project = Project(
+            $"<PropertyGroup><CLRSupport>{nested}</CLRSupport></PropertyGroup>" + Items("a.h") +
+            $"<ItemGroup><ClCompile Include=\"b.cpp\"><CompileAsManaged>{nested}</CompileAsManaged></ClCompile></ItemGroup>");
+        Assert.True(Encoding.UTF8.GetByteCount(project) < VcxprojReader.MaxProjectBytes);
+
+        var set = Read(Tree(project, "p/a.h", "p/b.cpp"));
+
+        Assert.Empty(set.Paths);
+        Assert.Equal(0, set.SkippedItems);
+    }
+
+    [Fact]
     public void An_exported_project_that_is_missing_from_the_disk_is_skipped_and_counted()
     {
         var set = VcxprojReader.ReadCandidates(_root, new HashSet<string>(StringComparer.Ordinal) { "gone/g.vcxproj" });
