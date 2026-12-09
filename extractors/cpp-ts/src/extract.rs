@@ -1,5 +1,6 @@
 //! Deadline-bounded parsing, error-node counting and (task 2) type extraction.
 
+use crate::clr::Normalised;
 use crate::protocol::{MemberInfo, TypeInfo};
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
@@ -146,6 +147,81 @@ pub fn extract_with_skips(root: Node, src: &[u8]) -> (Vec<TypeInfo>, usize) {
     (walk.out, walk.skipped)
 }
 
+/// Extracts the types of a file that went through [`crate::clr::normalise`] (D-12).
+///
+/// `root` is the tree of the normalised copy and `original` the bytes the copy was made from.
+/// The walk reads every name, key and signature from `original` (so `^` survives) at the offsets the
+/// parse found in the copy, which are the same bytes because the normaliser preserves the length.
+/// The parse saw a `ref class` as a plain `class`; the recorded markers then give each type its
+/// `managed` marker and README kind (`value` is a `struct`, `interface` an `interface` whose
+/// members are all public), and turn the fields that were `property` or `event` declarations into
+/// members of those kinds. Returns the types and the number of subtrees the depth cap left
+/// unvisited, as [`extract_with_skips`] does.
+pub fn extract_clr(root: Node, original: &[u8], n: &Normalised) -> (Vec<TypeInfo>, usize) {
+    let (mut types, skipped) = extract_with_skips(root, original);
+    for t in &mut types {
+        if let Ok(at) = n.markers.binary_search_by_key(&t.start_byte, |m| m.0) {
+            let marker = n.markers[at].1;
+            t.managed = Some(marker);
+            match marker {
+                "value" => t.kind = "struct",
+                "interface" => {
+                    t.kind = "interface";
+                    for member in &mut t.members {
+                        member.access = "public";
+                    }
+                }
+                _ => {}
+            }
+        } else if t.members.iter().any(|m| has_managed_handle(&m.signature)) {
+            t.managed = Some("native-with-managed-members");
+        }
+        apply_member_markers(t, original, &n.member_markers);
+    }
+    (types, skipped)
+}
+
+/// Gives a field the kind `property` or `event` when the normaliser blanked that keyword in it.
+/// `markers` is in source order, so each member needs one binary search.
+///
+/// The keyword is either inside the declaration the parse saw (`static property int X;` starts at
+/// `static`, so its original-text signature already holds the keyword) or just before it (the
+/// parse saw `int X;`). In the second case the member's span and signature widen to the keyword,
+/// because the signature is the text as written.
+fn apply_member_markers(t: &mut TypeInfo, original: &[u8], markers: &[(usize, &'static str)]) {
+    if markers.is_empty() {
+        return;
+    }
+    for m in t.members.iter_mut().filter(|m| m.kind == "field") {
+        let at = markers.partition_point(|x| x.0 < m.start_byte);
+        if let Some(&(_, kind)) = markers.get(at).filter(|x| x.0 < m.end_byte) {
+            m.kind = kind;
+            continue;
+        }
+        let Some(&(offset, kind)) = at.checked_sub(1).and_then(|i| markers.get(i)) else { continue };
+        let after_keyword = offset + kind.len();
+        let mut next = after_keyword;
+        while next < original.len() && matches!(original[next], b' ' | b'\t' | b'\r' | b'\n') {
+            next += 1;
+        }
+        if next != m.start_byte {
+            continue;
+        }
+        m.kind = kind;
+        m.signature = cut_on_char_boundary(format!("{kind} {}", m.signature), MAX_SIGNATURE_BYTES);
+        let lines_back = original[offset..m.start_byte].iter().filter(|&&b| b == b'\n').count();
+        m.start_line -= lines_back;
+        m.start_byte = offset;
+    }
+}
+
+/// True when a member signature, in its original text, holds `gcroot<` or a `^` handle. The `^` of
+/// `operator^` is an operator, not a handle.
+fn has_managed_handle(signature: &str) -> bool {
+    signature.contains("gcroot<")
+        || signature.match_indices('^').any(|(i, _)| !signature[..i].trim_end().ends_with("operator"))
+}
+
 struct Walk<'s> {
     src: &'s [u8],
     scope: Vec<String>,
@@ -202,6 +278,7 @@ impl Walk<'_> {
             name: name.clone(),
             scope: self.scope.join("::"),
             bases: base_names(spec, self.src),
+            managed: None,
             start_byte: spec.start_byte(),
             end_byte: spec.end_byte(),
             start_line: spec.start_position().row + 1,
@@ -232,6 +309,7 @@ impl Walk<'_> {
             name: collapse(&text(name_node, self.src)),
             scope: self.scope.join("::"),
             bases,
+            managed: None,
             start_byte: spec.start_byte(),
             end_byte: spec.end_byte(),
             start_line: spec.start_position().row + 1,
@@ -1343,5 +1421,184 @@ mod robustness {
         let failure = crate::run(b"SECRET-CONTENT\n").expect_err("not a request");
         assert_eq!(failure.exit_code, 2);
         assert!(!failure.message.contains("SECRET"));
+    }
+}
+
+#[cfg(test)]
+mod clr_extract {
+    use super::*;
+    use crate::clr::normalise;
+
+    /// Normalises `source`, parses the copy and extracts with the original, as `process_file` does.
+    fn clr_types(source: &str) -> Vec<TypeInfo> {
+        let n = normalise(source.as_bytes());
+        let mut parser = cpp_parser();
+        let (status, tree) = parse_bounded(&mut parser, &n.bytes, Duration::from_secs(10));
+        assert_eq!(status, Status::Ok);
+        extract_clr(tree.expect("a tree").root_node(), source.as_bytes(), &n).0
+    }
+
+    fn the_only(source: &str) -> TypeInfo {
+        let mut types = clr_types(source);
+        assert_eq!(types.len(), 1, "{source:?} gave {:?}", types.iter().map(|t| &t.name).collect::<Vec<_>>());
+        types.remove(0)
+    }
+
+    /// "<access> <kind> <key>" for each member, in source order.
+    fn members(t: &TypeInfo) -> Vec<String> {
+        t.members.iter().map(|m| format!("{} {} {}", m.access, m.kind, m.key)).collect()
+    }
+
+    #[test]
+    fn clr_a_value_class_is_a_struct_with_private_default_access() {
+        let t = the_only("value class V { int a; public: int b; };");
+        assert_eq!((t.kind, t.managed), ("struct", Some("value")));
+        assert_eq!(members(&t), ["private field a", "public field b"]);
+    }
+
+    #[test]
+    fn clr_a_value_struct_is_a_struct_with_public_default_access() {
+        let t = the_only("value struct S { int x; };");
+        assert_eq!((t.kind, t.managed), ("struct", Some("value")));
+        assert_eq!(members(&t), ["public field x"]);
+    }
+
+    #[test]
+    fn clr_a_ref_struct_is_a_struct_marked_ref_with_public_default_access() {
+        let t = the_only("ref struct R { int x; };");
+        assert_eq!((t.kind, t.managed), ("struct", Some("ref")));
+        assert_eq!(members(&t), ["public field x"]);
+    }
+
+    #[test]
+    fn clr_a_ref_class_is_a_class_with_private_default_access() {
+        let t = the_only("public ref class C { int x; public: void M(); };");
+        assert_eq!((t.kind, t.managed), ("class", Some("ref")));
+        assert_eq!(members(&t), ["private field x", "public method M()"]);
+    }
+
+    #[test]
+    fn clr_an_interface_class_and_an_interface_struct_are_interfaces_with_public_members() {
+        let class = the_only("interface class IFoo { void Do(); int Count(); };");
+        assert_eq!((class.kind, class.managed), ("interface", Some("interface")));
+        assert_eq!(members(&class), ["public method Do()", "public method Count()"]);
+        let strukt = the_only("interface struct IBar { void Go(); };");
+        assert_eq!((strukt.kind, strukt.managed), ("interface", Some("interface")));
+        assert_eq!(members(&strukt), ["public method Go()"]);
+    }
+
+    #[test]
+    fn clr_an_interface_member_stays_public_after_an_explicit_private_label() {
+        let t = the_only("interface class IFoo { private: void Hidden(); };");
+        assert_eq!(members(&t), ["public method Hidden()"]);
+    }
+
+    #[test]
+    fn clr_an_enum_class_in_a_clr_file_is_a_managed_enum_and_not_outside_one() {
+        let t = the_only("enum class Color { Red, Green };");
+        assert_eq!((t.kind, t.managed), ("enum", Some("enum")));
+        assert_eq!(members(&t), ["none enumerator Red", "none enumerator Green"]);
+        let public = the_only("public enum struct Mode { A };");
+        assert_eq!((public.kind, public.managed), ("enum", Some("enum")));
+        let plain = the_only("enum Plain { P };");
+        assert_eq!((plain.kind, plain.managed), ("enum", None));
+
+        let mut parser = cpp_parser();
+        let source = b"enum class Color { Red };";
+        let (_, tree) = parse_bounded(&mut parser, source, Duration::from_secs(10));
+        let native = extract_with_skips(tree.expect("a tree").root_node(), source).0;
+        assert_eq!(native[0].managed, None, "without the clr flag there is no marker");
+    }
+
+    #[test]
+    fn clr_property_and_event_declarations_are_members_whose_signature_starts_at_the_keyword() {
+        let t = the_only("ref class W { property int Count; event System::EventHandler^ Changed; };");
+        assert_eq!(members(&t), ["private property Count", "private event Changed"]);
+        assert!(t.members.iter().all(|m| m.name != "System"));
+        let count = &t.members[0];
+        assert_eq!((count.name.as_str(), count.signature.as_str()), ("Count", "property int Count"));
+        let changed = &t.members[1];
+        assert_eq!(changed.signature, "event System::EventHandler^ Changed");
+    }
+
+    #[test]
+    fn clr_a_static_or_virtual_property_keeps_its_modifier_and_its_kind() {
+        let t = the_only("ref class W { public: static property int Total; virtual event System::EventHandler^ Fired; };");
+        assert_eq!(members(&t), ["public property Total", "public event Fired"]);
+        assert_eq!(t.members[0].signature, "static property int Total");
+        assert_eq!(t.members[1].signature, "virtual event System::EventHandler^ Fired");
+    }
+
+    #[test]
+    fn clr_a_property_with_an_accessor_block_is_one_member_and_its_signature_stops_before_the_block() {
+        // Measured: the grammar reads `int Count { ... }` as a declaration with a body, so the block
+        // never reaches the signature and the member after it is not lost.
+        let t = the_only(
+            "ref class W { public: property int Count { int get() { return c; } void set(int v) { c = v; } } int after; };",
+        );
+        assert_eq!(members(&t), ["public property Count", "public field after"]);
+        assert_eq!(t.members[0].signature, "property int Count");
+    }
+
+    #[test]
+    fn clr_a_property_on_an_interface_is_public() {
+        let t = the_only("interface class IHas { property int Size; };");
+        assert_eq!(members(&t), ["public property Size"]);
+    }
+
+    #[test]
+    fn clr_a_native_field_named_like_a_keyword_stays_a_field() {
+        let t = the_only("ref class W { int property_; int event_count; };");
+        assert_eq!(members(&t), ["private field property_", "private field event_count"]);
+    }
+
+    #[test]
+    fn clr_a_native_class_with_a_handle_member_is_marked_and_one_without_is_not() {
+        let types = clr_types("class A { gcroot<Foo^> g; }; class B { int x; bool operator^(const B& o); };");
+        assert_eq!(types[0].managed, Some("native-with-managed-members"));
+        assert_eq!(types[1].managed, None, "the ^ of operator^ is an operator, not a handle");
+    }
+
+    #[test]
+    fn clr_every_span_slices_the_original_bytes_to_the_expected_text() {
+        let source = "namespace N {\n\
+            public ref class Wrapper sealed : public Base {\n\
+            public:\n\
+              property int Count;\n\
+              event System::EventHandler^ Changed;\n\
+              String^ Name();\n\
+            };\n\
+            value struct Pair { int a; int b; };\n\
+            interface class IFoo { void Do(); };\n\
+            enum class Color { Red };\n\
+            }\n";
+        let types = clr_types(source);
+        let bytes = source.as_bytes();
+        let starts = [
+            ("Wrapper", "class Wrapper"),
+            ("Pair", "struct Pair"),
+            ("IFoo", "class IFoo"),
+            ("Color", "enum class Color"),
+        ];
+        assert_eq!(types.len(), starts.len());
+        for (t, (name, begins)) in types.iter().zip(&starts) {
+            assert_eq!(t.name, *name);
+            let text = std::str::from_utf8(&bytes[t.start_byte..t.end_byte]).expect("UTF-8");
+            assert!(text.starts_with(begins), "{name}: {text}");
+            assert_eq!(t.start_line, 1 + source[..t.start_byte].matches('\n').count());
+        }
+        let member_starts = [
+            ("Count", "property int Count;"),
+            ("Changed", "event System::EventHandler^ Changed;"),
+            ("Name()", "String^ Name();"),
+        ];
+        let wrapper = &types[0];
+        for (key, begins) in member_starts {
+            let m = wrapper.members.iter().find(|m| m.key == key).unwrap_or_else(|| panic!("{key}"));
+            let text = std::str::from_utf8(&bytes[m.start_byte..m.end_byte]).expect("UTF-8");
+            assert_eq!(text, begins, "{key}");
+            assert_eq!(m.start_line, 1 + source[..m.start_byte].matches('\n').count(), "{key}");
+        }
+        assert_eq!(wrapper.bases, ["Base"]);
     }
 }
