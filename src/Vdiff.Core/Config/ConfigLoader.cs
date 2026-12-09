@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
+using Vdiff.Core.Cli;
 using Vdiff.Core.Git;
+using Vdiff.Core.Scope;
 using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -129,10 +131,13 @@ public static class ConfigLoader
     }
 
     /// <summary>
-    /// Merges the file's values (null when the base has no file) with the command line's: for <c>include</c>
-    /// and <c>blank</c> the file's values in file order, then the command line's not already present, in command
-    /// line order, each name once (D-05, R-02). The other keys have no flag and are copied as given.
+    /// Validates the file's values, then merges them with the command line's: for <c>include</c> and
+    /// <c>blank</c> the file's values in file order, then the command line's not already present, in command
+    /// line order, each name once (D-05, R-02), and the caps hold for the union. The other keys have no flag and
+    /// are copied as given. The command line's own values were checked by <see cref="Cli.CliOptions.Parse"/>.
+    /// Messages name the key and never quote a value (T-04-03).
     /// </summary>
+    /// <exception cref="VdiffException">A value breaks its rule, or a union is over its cap.</exception>
     public static EffectiveConfig Merge(VdiffConfig? file, IReadOnlyList<string> cliInclude, IReadOnlyList<string> cliBlank)
     {
         if (file is null)
@@ -140,10 +145,35 @@ public static class ConfigLoader
             return EffectiveConfig.Defaults with { Include = Union([], cliInclude), Blank = Union([], cliBlank) };
         }
 
+        CheckGlobs("include", file.Include);
+        CheckGlobs("exclude", file.Exclude);
+        CheckGlobs("cpp_cli.include", file.CppCli?.Include);
+        CheckGlobs("cpp_cli.exclude", file.CppCli?.Exclude);
+        CheckGlobs("csharp.projects", file.Csharp?.Projects);
+        CheckNames(file.Blank);
+        if (file.Csharp?.MaxUnresolvedShare is < 0m or > 1m)
+        {
+            throw new VdiffException("csharp.max_unresolved_share in " + FileName + " must be between 0 and 1");
+        }
+
+        var include = Union(file.Include, cliInclude);
+        if (include.Count > CliOptions.MaxIncludeGlobs)
+        {
+            throw new VdiffException(
+                $"at most {CliOptions.MaxIncludeGlobs.ToString(CultureInfo.InvariantCulture)} include globs are allowed across {FileName} and --include");
+        }
+
+        var blank = Union(file.Blank, cliBlank);
+        if (blank.Count > CliOptions.MaxBlankNames)
+        {
+            throw new VdiffException(
+                $"at most {CliOptions.MaxBlankNames.ToString(CultureInfo.InvariantCulture)} macro names are allowed across {FileName} and --blank");
+        }
+
         return new EffectiveConfig(
-            Union(file.Include, cliInclude),
+            include,
             Copy(file.Exclude),
-            Union(file.Blank, cliBlank),
+            blank,
             new DefaultExclusionSet(
                 file.DefaultExclusions?.Tests ?? true,
                 file.DefaultExclusions?.Designer ?? true,
@@ -155,6 +185,65 @@ public static class ConfigLoader
             Copy(file.CppCli?.Include),
             Copy(file.CppCli?.Exclude),
             FromFile: true);
+    }
+
+    /// <summary>
+    /// A glob list holds at most <see cref="CliOptions.MaxIncludeGlobs"/> entries, each non-null, 1 to
+    /// <see cref="CliOptions.MaxGlobLength"/> characters, no NUL, and not empty once <c>./</c> is dropped
+    /// (the same rules as <c>--include</c> plus <see cref="ScopeFilter"/>'s own empty-glob check).
+    /// </summary>
+    static void CheckGlobs(string key, List<string>? globs)
+    {
+        if (globs is null)
+        {
+            return;
+        }
+
+        if (globs.Count > CliOptions.MaxIncludeGlobs)
+        {
+            throw new VdiffException(
+                $"{key} in {FileName} must hold at most {CliOptions.MaxIncludeGlobs.ToString(CultureInfo.InvariantCulture)} globs");
+        }
+
+        foreach (var glob in globs)
+        {
+            if (glob is null || glob.Length == 0 || glob.Length > CliOptions.MaxGlobLength || glob.Contains('\0'))
+            {
+                throw new VdiffException(
+                    $"{key} in {FileName} must hold only globs of 1 to {CliOptions.MaxGlobLength.ToString(CultureInfo.InvariantCulture)} characters without NUL characters");
+            }
+
+            try
+            {
+                // The scope filter owns the glob normalisation; building one is how a glob is checked against it.
+                _ = new ScopeFilter([glob]);
+            }
+            catch (VdiffException)
+            {
+                throw new VdiffException($"{key} in {FileName} must not hold an empty glob");
+            }
+        }
+    }
+
+    /// <summary>The <c>blank</c> list: at most <see cref="CliOptions.MaxBlankNames"/> non-null names that pass <see cref="CliOptions.IsMacroName"/>.</summary>
+    static void CheckNames(List<string>? names)
+    {
+        if (names is null)
+        {
+            return;
+        }
+
+        if (names.Count > CliOptions.MaxBlankNames)
+        {
+            throw new VdiffException(
+                $"blank in {FileName} must hold at most {CliOptions.MaxBlankNames.ToString(CultureInfo.InvariantCulture)} names");
+        }
+
+        if (names.Any(n => n is null || !CliOptions.IsMacroName(n)))
+        {
+            throw new VdiffException(
+                $"blank in {FileName} must hold only ASCII identifiers of at most {CliOptions.MaxBlankNameLength.ToString(CultureInfo.InvariantCulture)} characters (letters, digits and underscore, not starting with a digit)");
+        }
     }
 
     static List<string> Copy(List<string>? values) => values is null ? [] : [.. values.Where(v => v is not null)];

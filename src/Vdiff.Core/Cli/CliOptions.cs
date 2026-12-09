@@ -40,8 +40,8 @@ public sealed partial record CliOptions(
         "  --pr               analyse the Azure Pipelines pull request this build runs for, from its System.PullRequest variables\n" +
         "                     (replaces --base and --head; cannot be combined with them)\n" +
         "  --out <dir>        where the six output files are written; must lie outside the repository\n" +
-        "  --blank <MACRO>    blank this export macro name before parsing (repeatable, at most 256)\n" +
-        "  --include <glob>   only analyse changed C++ files matching this glob (repeatable, at most 64)\n" +
+        "  --blank <MACRO>    blank this export macro name before parsing; added after the config file's blank list (repeatable, at most 256 in all)\n" +
+        "  --include <glob>   only analyse changed files matching this glob, in every analysed language; added after the config file's include list (repeatable, at most 64 in all)\n" +
         "  --keep-trees       keep the exported trees in the temporary directory and print their path\n" +
         "  --help             print this text\n" +
         "\n" +
@@ -148,7 +148,7 @@ public sealed partial record CliOptions(
 
         foreach (var macro in blank)
         {
-            if (macro.Length > MaxBlankNameLength || !IdentifierPattern().IsMatch(macro))
+            if (!IsMacroName(macro))
             {
                 throw new VdiffException($"a --blank name must be an ASCII identifier of at most {MaxBlankNameLength} characters (letters, digits and underscore, not starting with a digit)");
             }
@@ -186,6 +186,14 @@ public sealed partial record CliOptions(
         return new string(shown.Select(c => char.IsControl(c) ? '?' : c).ToArray());
     }
 
-    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant)]
+    /// <summary>
+    /// The one macro-name rule, shared by <c>--blank</c> and the config file's <c>blank</c> list: an ASCII
+    /// identifier of 1 to <see cref="MaxBlankNameLength"/> characters (letters, digits and underscore, not
+    /// starting with a digit). The pattern ends at the end of the input, not at a line feed (WR-06).
+    /// </summary>
+    internal static bool IsMacroName(string name) =>
+        name.Length is >= 1 and <= MaxBlankNameLength && IdentifierPattern().IsMatch(name);
+
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*\\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdentifierPattern();
 }
