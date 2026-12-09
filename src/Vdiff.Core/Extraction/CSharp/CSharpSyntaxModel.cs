@@ -126,6 +126,11 @@ public static class CSharpSyntaxModel
         {
             // Hostile nesting must end this file's walk with an exception the extractor handles, never a stack overflow.
             RuntimeHelpers.EnsureSufficientExecutionStack();
+            if (node.Identifier.IsMissing)
+            {
+                return;
+            }
+
             var name = node.Identifier.ValueText + ArityMarker(typeParameters);
             var modifiers = node.Modifiers.Select(m => m.ValueText).ToList();
             var isPartial = modifiers.Contains("partial");
@@ -140,18 +145,20 @@ public static class CSharpSyntaxModel
             var memberModels = new List<ExtractedMember>();
             foreach (var member in members)
             {
+                // A declaration with no name is a syntax error the file's error count already carries; it has no
+                // identity to model. An explicit interface implementation is a shape the README does not list yet (04-09).
                 switch (member)
                 {
-                    case MethodDeclarationSyntax method:
+                    case MethodDeclarationSyntax { ExplicitInterfaceSpecifier: null, Identifier.IsMissing: false } method:
                         memberModels.Add(Method(method, kind));
                         break;
-                    case ConstructorDeclarationSyntax constructor:
+                    case ConstructorDeclarationSyntax { Identifier.IsMissing: false } constructor:
                         memberModels.Add(Constructor(constructor, kind));
                         break;
                     case FieldDeclarationSyntax field:
                         memberModels.AddRange(Fields(field, kind));
                         break;
-                    case PropertyDeclarationSyntax property:
+                    case PropertyDeclarationSyntax { ExplicitInterfaceSpecifier: null, Identifier.IsMissing: false } property:
                         memberModels.Add(Property(property, kind));
                         break;
                 }
@@ -183,7 +190,7 @@ public static class CSharpSyntaxModel
 
         ExtractedMember Method(MethodDeclarationSyntax node, string ownerKind)
         {
-            var written = (node.ExplicitInterfaceSpecifier is { } iface ? Collapse(iface.Name) + "." : "") + node.Identifier.ValueText;
+            var written = node.Identifier.ValueText;
             var parameters = Collapse(node.ParameterList);
             var typeParameters = node.TypeParameterList is null ? "" : Collapse(node.TypeParameterList);
             return new ExtractedMember(
@@ -216,7 +223,7 @@ public static class CSharpSyntaxModel
             var type = Collapse(node.Declaration.Type);
             var access = MemberAccess(node.Modifiers, ownerKind);
             var span = Span(node);
-            foreach (var declarator in node.Declaration.Variables)
+            foreach (var declarator in node.Declaration.Variables.Where(v => !v.Identifier.IsMissing))
             {
                 var name = declarator.Identifier.ValueText;
                 yield return new ExtractedMember(name, "field", access, name, type + " " + name, span, null, null);
@@ -225,9 +232,9 @@ public static class CSharpSyntaxModel
 
         ExtractedMember Property(PropertyDeclarationSyntax node, string ownerKind)
         {
-            var written = (node.ExplicitInterfaceSpecifier is { } iface ? Collapse(iface.Name) + "." : "") + node.Identifier.ValueText;
+            var written = node.Identifier.ValueText;
             return new ExtractedMember(
-                node.Identifier.ValueText,
+                written,
                 "property",
                 MemberAccess(node.Modifiers, ownerKind),
                 written,

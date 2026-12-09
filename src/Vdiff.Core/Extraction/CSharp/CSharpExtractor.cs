@@ -51,6 +51,13 @@ public sealed class CSharpExtractor : IExtractor
 
     public (ExtractorOutput Base, ExtractorOutput Head) Extract(ExtractionSide baseSide, ExtractionSide headSide)
     {
+        // No changed C# file on either side: nothing is touched, so no project file is read (a C++-only run).
+        if (baseSide.Paths.Count == 0 && headSide.Paths.Count == 0)
+        {
+            ExtractorOutput none = new([], [], [], [], ExtractorName, []);
+            return (none, none);
+        }
+
         var baseProjects = Evaluate(baseSide);
         var headProjects = Evaluate(headSide);
 

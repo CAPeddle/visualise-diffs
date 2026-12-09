@@ -165,6 +165,22 @@ public class CSharpFixtureModelTests
     }
 
     [Fact]
+    public void A_declaration_without_a_name_and_an_explicit_interface_member_are_not_emitted()
+    {
+        // The syntax errors are counted by the extractor; the walker never emits an empty id or key (schema minLength 1).
+        var source = "class { }\nclass A { int ; public void M() { } void IFoo.Bar() { } int IFoo.Size { get; } }\n";
+        var offsets = Utf8Offsets.Build(System.Text.Encoding.UTF8.GetBytes(source));
+        var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
+            Microsoft.CodeAnalysis.Text.SourceText.From(offsets.Text), path: "a.cs");
+
+        var types = CSharpSyntaxModel.Walk(tree, "a.cs", offsets);
+
+        var type = Assert.Single(types);
+        Assert.Equal("A", type.Name);
+        Assert.Equal("M()", Assert.Single(type.Members).Key);
+    }
+
+    [Fact]
     public void A_changed_file_no_project_holds_is_extracted_alone_and_labelled_no_project()
     {
         using var repo = new SyntheticRepo();
