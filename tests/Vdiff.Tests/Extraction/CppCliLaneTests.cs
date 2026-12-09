@@ -29,6 +29,10 @@ public class CppCliLaneTests
 
     sealed record Outcome(int ExitCode, string Stderr, ModelFile Base, ModelFile Head, string OutDir);
 
+    // (language, mode) of a file entry, for comparing one or several entries at once.
+    // The entries are records, so the pair is built here rather than added to the model.
+    static (string Language, string Mode) Pair(ModelFileEntry entry) => (entry.Language, entry.Mode);
+
     static string Project(string clrSupport, params string[] items) =>
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
         "<Project xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n" +
@@ -83,7 +87,7 @@ public class CppCliLaneTests
     }
 
     static IReadOnlyDictionary<string, string> InteropProject(string clrSupport = "true") =>
-        new Dictionary<string, string> { ["interop/Synthetic.Interop.vcxproj"] = Project(clrSupport, "mixed.h") };
+        new Dictionary<string, string> { ["Synthetic.Interop.vcxproj"] = Project(clrSupport, "mixed.h") };
 
     // ---- the cross-stack fixture (criterion 3) ----
 
@@ -118,6 +122,132 @@ public class CppCliLaneTests
             // The field is a gcroot of a type this model does not hold, so no edge exists on either side.
             Assert.Empty(outcome.Head.Edges);
             Assert.Empty(outcome.Base.Edges);
+        }
+    }
+
+    // ---- config overrides (D-10) ----
+
+    const string ManagedHeader = "public ref class Widget {\npublic:\n    int Size();\n};\n";
+
+    [Fact]
+    public void A_cpp_cli_include_glob_scans_a_header_outside_any_clr_project_as_cpp_cli()
+    {
+        var outcome = Run("managed/a.h", ManagedHeader, config: "cpp_cli:\n  include:\n    - \"managed/**\"\n");
+
+        var widget = Assert.Single(outcome.Head.Types);
+        Assert.Equal((Languages.CppCli, "class Widget"), (widget.Language, widget.Id));
+        Assert.Equal((Languages.CppCli, Modes.Scanner), Pair(Assert.Single(outcome.Head.Files)));
+    }
+
+    [Fact]
+    public void Without_the_glob_the_same_header_is_not_in_the_lane()
+    {
+        var outcome = Run("managed/a.h", ManagedHeader);
+
+        Assert.DoesNotContain(outcome.Head.Types, t => t.Language == Languages.CppCli);
+        Assert.DoesNotContain(outcome.Head.Files, f => f.Language == Languages.CppCli);
+    }
+
+    [Fact]
+    public void A_cpp_cli_exclude_glob_parses_the_wrapper_header_of_a_clr_project_as_plain_cpp()
+    {
+        var fixture = FixtureLoader.Load(FixtureDirectory("cross-stack"), FixtureKind.Synthetic);
+        fixture.File.Config = new VdiffConfig { CppCli = new CppCliSection { Exclude = ["interop/**"] } };
+        var (repo, baseId, headId) = FixtureHarness.BuildSyntheticRepo(fixture);
+        using (repo)
+        {
+            var outcome = Execute(repo, baseId, headId);
+
+            Assert.True(outcome.ExitCode == 0 && outcome.Stderr.Length == 0, $"exit {outcome.ExitCode}: {outcome.Stderr}");
+            Assert.DoesNotContain(outcome.Head.Types, t => t.Language == Languages.CppCli);
+            Assert.DoesNotContain(outcome.Head.Files, f => f.Language == Languages.CppCli);
+            Assert.All(outcome.Head.Files, f => Assert.Equal((Languages.Cpp, Modes.SyntaxOnly), Pair(f)));
+            Assert.DoesNotContain(outcome.Head.Extraction.Languages, l => l.Language == Languages.CppCli);
+        }
+    }
+
+    [Fact]
+    public void An_exclude_glob_wins_over_an_include_glob_and_the_project()
+    {
+        var outcome = Run(
+            "mixed.h", ManagedHeader,
+            new Dictionary<string, string> { ["a.vcxproj"] = Project("true", "mixed.h") },
+            "cpp_cli:\n  include:\n    - \"mixed.h\"\n  exclude:\n    - \"mixed.h\"\n");
+
+        Assert.DoesNotContain(outcome.Head.Types, t => t.Language == Languages.CppCli);
+    }
+
+    // ---- lane edge cases ----
+
+    [Fact]
+    public void A_clr_header_with_an_enum_class_and_a_native_class_has_two_language_entries_with_the_same_error_nodes()
+    {
+        const string Header =
+            "enum class Mode { A };\n" +
+            "class Native { int x; };\n" +
+            "generic<typename T> ref class Box {};\n";
+
+        var outcome = Run("mixed.h", Header, InteropProject());
+
+        var mode = Assert.Single(outcome.Head.Types, t => t.Id == "enum Mode");
+        Assert.Equal(Languages.CppCli, mode.Language);
+        var native = Assert.Single(outcome.Head.Types, t => t.Id == "class Native");
+        Assert.Equal(Languages.Cpp, native.Language);
+
+        var entries = outcome.Head.Files.Where(f => f.Path == "mixed.h").ToList();
+        Assert.Equal(
+            [(Languages.Cpp, Modes.SyntaxOnly), (Languages.CppCli, Modes.Scanner)],
+            entries.Select(Pair));
+        Assert.Single(entries.Select(e => e.ErrorNodes).Distinct());
+        Assert.True(entries[0].ErrorNodes > 0, "the generic type is counted as an error node");
+        Assert.Empty(outcome.Head.Unmodelled);
+    }
+
+    [Fact]
+    public void Error_nodes_never_make_a_clr_file_unmodelled()
+    {
+        var outcome = Run("mixed.h", "generic<typename T> ref class Box {};\nref class Kept {};\n", InteropProject());
+
+        Assert.Contains(outcome.Head.Types, t => t.Id == "class Kept");
+        Assert.Empty(outcome.Head.Unmodelled);
+        Assert.True(Assert.Single(outcome.Head.Files).ErrorNodes > 0);
+    }
+
+    [Fact]
+    public void A_gcroot_field_of_a_modelled_managed_type_gives_one_association_edge_and_a_gcroot_of_an_unmodelled_one_gives_none()
+    {
+        const string Header =
+            "#include <vcclr.h>\n" +
+            "ref class Target {};\n" +
+            "class Holder {\npublic:\n    gcroot<Target^> t;\n    gcroot<System::String^> s;\n};\n";
+
+        var outcome = Run("mixed.h", Header, InteropProject());
+
+        var edge = Assert.Single(outcome.Head.Edges);
+        Assert.Equal(EdgeKinds.Association, edge.Kind);
+        Assert.Equal(new TypeRef(Languages.CppCli, "class Holder"), edge.From);
+        Assert.Equal(new TypeRef(Languages.CppCli, "class Target"), edge.To);
+        Assert.Equal(("Target", "t"), (edge.ToName, edge.Via));
+    }
+
+    [Fact]
+    public void The_run_note_counts_project_items_that_could_not_be_resolved()
+    {
+        var (repo, baseId, headId) = TwoCommits(
+            "mixed.h", ManagedHeader,
+            new Dictionary<string, string> { ["a.vcxproj"] = Project("true", "mixed.h", "$(Dir)x.h", "*.h") });
+        using (repo)
+        {
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+
+            var exit = CliApp.Run(
+                ["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], stdout, stderr);
+
+            Assert.Equal(0, exit);
+            // Two items on each of the two sides.
+            Assert.Contains(CppExtractor.UnresolvedItemsNote(4), stdout.ToString());
+            Assert.Equal(1, stdout.ToString().Split(CppExtractor.UnresolvedItemsNote(4)).Length - 1);
         }
     }
 
