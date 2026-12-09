@@ -49,6 +49,10 @@ public static class TracerPipeline
     /// <summary>The most bytes of source one side may send to the sidecar (Phase 1 C20); later files become unmodelled.</summary>
     public const long MaxSidecarInputBytes = 256L * 1024 * 1024;
 
+    /// <summary>
+    /// Forwards to the extractor-list <c>Run</c> with the C++ sidecar as the only extractor.
+    /// Task 2 of plan 04-04 deletes it.
+    /// </summary>
     public static PipelineResult Run(
         GitObjectReader reader,
         TreeExporter exporter,
@@ -59,6 +63,25 @@ public static class TracerPipeline
         IReadOnlyList<string> cliBlank,
         SidecarCommand command,
         SidecarLimits limits,
+        long maxSidecarInputBytes = MaxSidecarInputBytes,
+        int renameLimit = GitObjectReader.DefaultRenameLimit) =>
+        Run(
+            reader, exporter, baseId, headId, roots, cliInclude, cliBlank, [new CppExtractor(command, limits)],
+            maxSidecarInputBytes, renameLimit);
+
+    /// <param name="extractors">
+    /// The registered extractors in registration order. Each claims file extensions; a path goes to the first
+    /// registered extractor that claims it, and the scope's extension set is the union of all of them.
+    /// </param>
+    public static PipelineResult Run(
+        GitObjectReader reader,
+        TreeExporter exporter,
+        string baseId,
+        string headId,
+        TreeRoots roots,
+        IReadOnlyList<string> cliInclude,
+        IReadOnlyList<string> cliBlank,
+        IReadOnlyList<IExtractor> extractors,
         long maxSidecarInputBytes = MaxSidecarInputBytes,
         int renameLimit = GitObjectReader.DefaultRenameLimit)
     {
@@ -88,11 +111,14 @@ public static class TracerPipeline
         // fails here (D-04); the head tree's copy, if any, is never read.
         var loaded = ConfigLoader.Load(baseListing, baseExport, cliInclude, cliBlank);
         var config = loaded.Config;
-        var blank = config.Blank;
-        var scope = new ScopeFilter(config.Include);
-        IReadOnlyList<string> notes = loaded.Note is null ? [] : [loaded.Note];
+        var scope = new ScopeFilter(config.Include, [.. extractors.SelectMany(e => e.Extensions)]);
+        var notes = new List<string>();
+        if (loaded.Note is not null)
+        {
+            notes.Add(loaded.Note);
+        }
 
-        // Only changed, in-scope C++ files are extracted, each side from its own exported tree (D-10).
+        // Only changed, in-scope files are extracted, each side from its own exported tree (D-10).
         // A side is read only when it is a regular file in scope, at its own path: a rename's base side at the
         // old path, its head side at the new one, so the result equals the delete-plus-add view. A regular-to-
         // regular change with one path and one blob is a mode change with nothing to re-extract.
@@ -128,29 +154,46 @@ public static class TracerPipeline
         // timeouts and errors, which are one-sided, are added by the model builder).
         var unmodelled = MergeByPath([.. pathLevel, .. exclusions, .. budgetExcluded]);
 
-        var (builtBase, _) = BuildSide(
-            baseExport, baseSelection.Accepted.Where(p => !excluded.Contains(p)), unmodelled, blank, command, limits);
-        var (builtHead, headResponse) = BuildSide(
-            headExport, headSelection.Accepted.Where(p => !excluded.Contains(p)), unmodelled, blank, command, limits);
+        // Each side's paths go to the first registered extractor that claims their extension; every
+        // extractor sees both sides at once (Pitfall 12). The real run budget arrives with 04-12.
+        var baseAccepted = baseSelection.Accepted.Where(p => !excluded.Contains(p)).ToList();
+        var headAccepted = headSelection.Accepted.Where(p => !excluded.Contains(p)).ToList();
+        var baseParts = new List<ExtractorOutput>();
+        var headParts = new List<ExtractorOutput>();
+        for (var i = 0; i < extractors.Count; i++)
+        {
+            var (baseOutput, headOutput) = extractors[i].Extract(
+                SideFor("base", baseExport, ClaimedBy(extractors, i, baseAccepted), config, scope),
+                SideFor("head", headExport, ClaimedBy(extractors, i, headAccepted), config, scope));
+            baseParts.Add(baseOutput);
+            headParts.Add(headOutput);
+        }
+
+        // Run notes in registration order, base side first; a line already given is dropped.
+        foreach (var line in baseParts.Concat(headParts).SelectMany(p => p.Notes))
+        {
+            if (!notes.Contains(line, StringComparer.Ordinal))
+            {
+                notes.Add(line);
+            }
+        }
+
+        // The same list for both models, so the two list the same entries; each extractor's own one-sided
+        // parse failures are added by the model builder.
+        var unmodelledEntries = unmodelled.Select(u => new UnmodelledEntry(u.Path, u.Reason)).ToList();
 
         // Every writer and the differ read canonical order (R-23).
-        var baseModel = Canonical.Canonicalise(builtBase);
-        var headModel = Canonical.Canonicalise(builtHead);
+        var baseModel = Canonical.Canonicalise(ModelBuilder.Build(baseParts, unmodelledEntries));
+        var headModel = Canonical.Canonicalise(ModelBuilder.Build(headParts, unmodelledEntries));
 
-        // Versions come from the sidecar response, not from the model, so the model can drop them
-        // without this code changing.
+        // Versions come from the extractors' own run records, not from the model, so the model can drop
+        // them without this code changing.
         var meta = new RunMeta(
             RunMeta.SchemaName,
             RunMeta.CurrentVdiffVersion,
             baseId,
             headId,
-            [
-                new ExtractorRun("cpp-ts",
-                [
-                    new ToolVersion("tree-sitter", headResponse.TreeSitter),
-                    new ToolVersion("tree-sitter-cpp", headResponse.TreeSitterCpp),
-                ]),
-            ]);
+            [.. extractors.Select(e => e.Run)]);
 
         return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta, changes, baseExport, headExport, config, scope, notes);
     }
@@ -259,28 +302,13 @@ public static class TracerPipeline
         return [.. byPath.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new UnmodelledFile(p.Key, p.Value))];
     }
 
-    /// <summary>
-    /// Reads the accepted files from the side's exported tree and builds its model. The unmodelled list is
-    /// complete when it arrives (<see cref="Exclusions"/>, the budget and path-level entries).
-    /// </summary>
-    static (ModelFile Model, SidecarResponse Response) BuildSide(
-        ExportResult export,
-        IEnumerable<string> acceptedPaths,
-        IReadOnlyList<UnmodelledFile> unmodelled,
-        IReadOnlyList<string> blank,
-        SidecarCommand command,
-        SidecarLimits limits)
-    {
-        var inputs = new List<SidecarInput>();
-        foreach (var path in acceptedPaths)
-        {
-            var full = Path.Combine(export.Root, path.Replace('/', Path.DirectorySeparatorChar));
-            inputs.Add(new SidecarInput(path, File.ReadAllBytes(full)));
-        }
+    static ExtractionSide SideFor(
+        string side, ExportResult export, IReadOnlyList<string> paths, EffectiveConfig config, ScopeFilter scope) =>
+        new(side, export.Root, export, paths, config, scope, ExtractionBudget.None);
 
-        // Called even with no files, so the version metadata is always present (ADR-001).
-        var response = CppSidecar.Extract(inputs, blank, command, limits);
-
-        return (ModelBuilder.Build(response, unmodelled, blank), response);
-    }
+    /// <summary>The paths the extractor at <paramref name="index"/> receives: those it claims that no earlier extractor claims.</summary>
+    static List<string> ClaimedBy(IReadOnlyList<IExtractor> extractors, int index, IEnumerable<string> paths) =>
+        [.. paths.Where(p =>
+            ScopeFilter.Claims(extractors[index], p)
+            && !extractors.Take(index).Any(earlier => ScopeFilter.Claims(earlier, p)))];
 }
