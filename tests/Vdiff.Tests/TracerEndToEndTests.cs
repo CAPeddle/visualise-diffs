@@ -171,11 +171,14 @@ public class TracerEndToEndTests
         Assert.Equal(headId, meta.HeadCommit);
         Assert.False(string.IsNullOrEmpty(meta.VdiffVersion));
         Assert.DoesNotContain('+', meta.VdiffVersion);
-        var extractor = Assert.Single(meta.Extractors);
-        Assert.Equal("cpp-ts", extractor.Name);
+        // Every registered extractor is recorded, in registration order, whether or not a file reached it.
+        Assert.Equal(["cpp-ts", "roslyn"], meta.Extractors.Select(e => e.Name));
         Assert.Equal(
             [new ToolVersion("tree-sitter", "0.27.0"), new ToolVersion("tree-sitter-cpp", "0.23.4")],
-            extractor.Tools);
+            meta.Extractors[0].Tools);
+        var roslyn = Assert.Single(meta.Extractors[1].Tools);
+        Assert.Equal("Microsoft.CodeAnalysis.CSharp", roslyn.Tool);
+        Assert.False(string.IsNullOrEmpty(roslyn.Version));
     }
 
     static readonly JsonSerializerOptions ReadOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
