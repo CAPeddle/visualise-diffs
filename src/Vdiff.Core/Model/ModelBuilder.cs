@@ -98,33 +98,53 @@ public static class ModelBuilder
             duplicates));
     }
 
-    /// <summary>One entry per language and extractor that produced a file, and always a <c>cpp</c> one.</summary>
+    /// <summary>
+    /// One entry per language that has a file, and always a <c>cpp</c> one (R-09). A language never claims a
+    /// stronger mode than its weakest file: the mode is the weakest of its files, the reason the ordinally
+    /// first one among the files at that mode, and <c>unresolved_symbols</c> the sum over the files that
+    /// report one (absent when none does). An extractor that has produced no <c>cpp</c> file still counts as
+    /// the <c>cpp</c> producer when it is the C++ extractor, so its blanked macros are recorded; with no files at
+    /// all the <c>cpp</c> entry is <c>syntax-only</c>.
+    /// </summary>
     static List<LanguageExtraction> LanguageEntries(IReadOnlyList<ExtractorOutput> parts)
     {
+        var languages = parts.SelectMany(p => p.Files).Select(f => f.Language).Append(Languages.Cpp).Distinct(StringComparer.Ordinal);
         var entries = new List<LanguageExtraction>();
-        foreach (var part in parts)
+        foreach (var language in languages)
         {
-            var languages = part.Files.Select(f => f.Language).Distinct(StringComparer.Ordinal).ToList();
-            if (part.Extractor == CppExtractor.ExtractorName && !languages.Contains(Languages.Cpp))
-            {
-                languages.Add(Languages.Cpp);
-            }
+            var files = parts.SelectMany(p => p.Files).Where(f => f.Language == language).ToList();
+            var producers = parts
+                .Where(p => p.Files.Any(f => f.Language == language)
+                            || (language == Languages.Cpp && p.Extractor == CppExtractor.ExtractorName))
+                .ToList();
 
-            foreach (var language in languages)
-            {
-                var first = part.Files.FirstOrDefault(f => f.Language == language);
-                entries.Add(new LanguageExtraction(
-                    language, part.Extractor, first?.Mode ?? Modes.SyntaxOnly, null, null, part.MacrosBlanked));
-            }
-        }
+            var mode = files.Count == 0 ? Modes.SyntaxOnly : files.Select(f => f.Mode).MinBy(Strength)!;
+            var reason = files
+                .Where(f => f.Mode == mode && f.FallbackReason is not null)
+                .Select(f => f.FallbackReason!)
+                .Order(StringComparer.Ordinal)
+                .FirstOrDefault();
+            var reported = files.Where(f => f.UnresolvedSymbols is not null).ToList();
 
-        if (entries.All(e => e.Language != Languages.Cpp))
-        {
-            entries.Add(new LanguageExtraction(Languages.Cpp, CppExtractor.ExtractorName, Modes.SyntaxOnly, null, null, []));
+            entries.Add(new LanguageExtraction(
+                language,
+                producers.Count > 0 ? producers[0].Extractor : CppExtractor.ExtractorName,
+                mode,
+                reason,
+                reported.Count == 0 ? null : reported.Sum(f => f.UnresolvedSymbols!.Value),
+                [.. producers.SelectMany(p => p.MacrosBlanked).Distinct(StringComparer.Ordinal)]));
         }
 
         return entries;
     }
+
+    /// <summary>How much a mode claims: semantic over syntax-only over scanner, so the minimum is the weakest.</summary>
+    static int Strength(string mode) => mode switch
+    {
+        Modes.Semantic => 2,
+        Modes.SyntaxOnly => 1,
+        _ => 0,
+    };
 
     /// <summary>The scope, the language's separator and the name: <c>::</c> for C++ and C++/CLI, <c>.</c> for C#.</summary>
     static string Fqn(ExtractedType type) =>

@@ -75,6 +75,25 @@ The subset cannot express these, so the descriptions state them and tests enforc
   plus 200 when the two types share a file or form a git rename pair, plus 200 for the same
   namespace, plus 100 for the same base set. The rename threshold is 600.
 
+### Labels
+
+A model labels how it was extracted in two places, `extraction.languages` per language and `files`
+per file, and the first never claims more than the second (R-09). Partial extraction is never
+presented as complete.
+
+- A language entry exists for every language that has at least one file in `files`. The `cpp` entry
+  is always present; with no file at all it is `syntax-only` with no reason. A `csharp` or `cpp-cli`
+  entry appears only when at least one file of that language was considered, so a C++-only change
+  has neither.
+- The language's `mode` is the weakest mode among its files, ordered `semantic`, then
+  `syntax-only`, then `scanner`. Its `fallback_reason` is the ordinally first file reason among the
+  files at that mode, and absent when none has one. Its `unresolved_symbols` is the sum over the
+  files that report one, and absent when no file does.
+- A path can carry one `files` entry per language when an extractor splits a file between
+  languages; entries are ordered by path, then language.
+- Every reason code (`fallback_reason`, and an `unmodelled` entry's `reason`) matches
+  `^[a-z][a-z0-9-]*$`.
+
 ## Edge resolution
 
 The schema fixes the edge shape: `from`, an optional `to` and `to_name`. It does not fix how `to`

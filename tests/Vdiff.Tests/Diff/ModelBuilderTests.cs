@@ -26,6 +26,70 @@ public class ModelBuilderTests
 
     static ModelFile Build(params SidecarFile[] files) => ModelBuilder.Build(Response(files), [], []);
 
+    static ExtractedType Neutral(
+        string language, string name, string file, string scope = "", params ExtractedBase[] bases) =>
+        new(language, "class", name, scope, null, false, file, null, [], bases, Span(0), []);
+
+    static ExtractorOutput Output(string extractor, params ExtractedType[] types) =>
+        new(
+            [.. types.Select(t => t.File).Distinct().Select(f => new ExtractedFile(f, types.First(t => t.File == f).Language, Modes.SyntaxOnly, null, 0, null))],
+            types, [], [], extractor, []);
+
+    [Fact]
+    public void The_same_name_in_two_languages_gives_two_plain_ids_and_no_duplicate_warning()
+    {
+        var model = ModelBuilder.Build(
+            [
+                Output("cpp-ts", Neutral(Languages.Cpp, "Foo", "a.h")),
+                Output("roslyn", Neutral(Languages.CSharp, "Foo", "a.cs")),
+            ],
+            []);
+
+        Assert.Equal([("cpp", "class Foo"), ("csharp", "class Foo")], model.Types.Select(t => (t.Language, t.Id)));
+        Assert.Empty(model.Duplicates);
+    }
+
+    [Fact]
+    public void Repeats_are_counted_per_language_so_two_cpp_definitions_still_get_path_suffixes_beside_a_csharp_one()
+    {
+        var model = ModelBuilder.Build(
+            [
+                Output("cpp-ts", Neutral(Languages.Cpp, "Foo", "a.h"), Neutral(Languages.Cpp, "Foo", "b.h")),
+                Output("roslyn", Neutral(Languages.CSharp, "Foo", "a.cs")),
+            ],
+            []);
+
+        Assert.Equal(
+            [("cpp", "class Foo#a.h"), ("cpp", "class Foo#b.h"), ("csharp", "class Foo")],
+            model.Types.Select(t => (t.Language, t.Id)));
+        Assert.Equal(["class Foo (2 definitions)"], model.Duplicates);
+    }
+
+    [Fact]
+    public void A_csharp_base_takes_the_resolved_id_as_given_and_a_cpp_base_uses_the_syntax_only_rule()
+    {
+        var model = ModelBuilder.Build(
+            [
+                Output(
+                    "cpp-ts",
+                    Neutral(Languages.Cpp, "Base", "a.h", "ns"),
+                    Neutral(Languages.Cpp, "Derived", "a.h", "ns", new ExtractedBase("Base", "ignored for cpp"))),
+                Output(
+                    "roslyn",
+                    Neutral(Languages.CSharp, "Resolved", "a.cs", "N", new ExtractedBase("Other", "class M.Other")),
+                    Neutral(Languages.CSharp, "Open", "a.cs", "N", new ExtractedBase("System.Object", null))),
+            ],
+            []);
+
+        Assert.Equal(
+            [
+                new EdgeModel(EdgeKinds.Base, new TypeRef("cpp", "class ns::Derived"), new TypeRef("cpp", "class ns::Base"), "Base", null),
+                new EdgeModel(EdgeKinds.Base, new TypeRef("csharp", "class N.Open"), null, "System.Object", null),
+                new EdgeModel(EdgeKinds.Base, new TypeRef("csharp", "class N.Resolved"), new TypeRef("csharp", "class M.Other"), "Other", null),
+            ],
+            model.Edges);
+    }
+
     [Fact]
     public void Repeated_types_get_path_suffixed_ids_and_at_n_only_for_a_repeat_in_one_file()
     {
