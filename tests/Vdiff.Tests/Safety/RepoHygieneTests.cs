@@ -303,6 +303,35 @@ public partial class RepoHygieneTests
         Assert.All(problems, p => Assert.StartsWith("tests/fixtures/small-cpp/head/include/a.h: ", p, StringComparison.Ordinal));
     }
 
+    // ---- (5) the S3 record: sections present, generic text only (D15, D-09) ----
+
+    static readonly string[] S3RecordHeadings =
+    [
+        "## Question",
+        "## Method",
+        "## Metrics",
+        "## Decision rule",
+        "## Where the figures live",
+        "## Outcome",
+        "## Superseded test",
+    ];
+
+    [GeneratedRegex(@"[0-9A-Fa-f]{40}", RegexOptions.CultureInvariant)]
+    private static partial Regex FortyHexCharacters();
+
+    [Fact]
+    public void The_S3_record_exists_and_holds_generic_text_only()
+    {
+        var path = Path.Combine(FindRoot(), "docs", "spikes", "S3-csharp-semantic-local.md");
+        Assert.True(File.Exists(path), "docs/spikes/S3-csharp-semantic-local.md is missing (SPK-03)");
+
+        var text = File.ReadAllText(path);
+        var missing = S3RecordHeadings.Where(h => !text.Contains(h, StringComparison.Ordinal)).ToList();
+        Assert.True(missing.Count == 0, "the S3 record lacks sections: " + string.Join(", ", missing));
+        Assert.False(text.Contains('%'), "the S3 record contains a percent sign; target-measured shares stay in the private record (D15)");
+        Assert.False(FortyHexCharacters().IsMatch(text), "the S3 record contains a 40-character hexadecimal run, which could be a commit id (D15)");
+    }
+
     // ---- the guards must fail when their condition breaks (both directions) ----
 
     [Theory]
