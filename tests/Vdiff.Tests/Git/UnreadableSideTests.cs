@@ -76,7 +76,7 @@ public class UnreadableSideTests
         using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees-" + Guid.NewGuid().ToString("N")), _ => null);
         return TracerPipeline.Run(
             new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
-            _sidecar.Command, SidecarLimits.Default, maxSidecarInputBytes ?? TracerPipeline.MaxSidecarInputBytes);
+            [new CppExtractor(_sidecar.Command, SidecarLimits.Default)], maxSidecarInputBytes ?? TracerPipeline.MaxSidecarInputBytes);
     }
 
     static void AssertNothingAddedOrRemovedFrom(DiffFile diff, params string[] typeNames)

@@ -367,7 +367,7 @@ public class ChangeSetTests
 
         var result = TracerPipeline.Run(
             reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
-            _sidecar.Command, SidecarLimits.Default);
+            [new CppExtractor(_sidecar.Command, SidecarLimits.Default)]);
 
         Assert.Equal(["include/color.h", "include/shape.h", "include/size.h"], result.Base.Files.Select(f => f.Path));
         Assert.Equal(
@@ -391,7 +391,7 @@ public class ChangeSetTests
 
         var result = TracerPipeline.Run(
             reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
-            _sidecar.Command, SidecarLimits.Default);
+            [new CppExtractor(_sidecar.Command, SidecarLimits.Default)]);
 
         Assert.Empty(result.Base.Files);
         Assert.Empty(result.Head.Files);
@@ -434,7 +434,7 @@ public class ChangeSetTests
 
         var result = TracerPipeline.Run(
             reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
-            _sidecar.Command, SidecarLimits.Default);
+            [new CppExtractor(_sidecar.Command, SidecarLimits.Default)]);
 
         Assert.Equal(["include/shape.h"], result.Base.Files.Select(f => f.Path));
         Assert.Equal(["include/geometry/shape.h"], result.Head.Files.Select(f => f.Path));

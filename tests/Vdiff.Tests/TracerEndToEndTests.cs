@@ -150,8 +150,7 @@ public class TracerEndToEndTests
             workspace.Roots,
             [],
             [],
-            _sidecar.Command,
-            SidecarLimits.Default);
+            [new CppExtractor(_sidecar.Command, SidecarLimits.Default)]);
 
         AssertFixtureADiff(result.Diff);
         AssertExtractionMetadata(result.Base, "include/shop/gadget.h", "include/shop/legacy.h");

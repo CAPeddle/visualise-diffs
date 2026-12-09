@@ -195,10 +195,10 @@ public static class CliApp
                 resolvedTreeRoot,
                 p => FindRefusal(p, location, protectedDirectories) is null ? null : TreeRootRefusal);
 
-            var command = CppSidecar.Locate();
+            IReadOnlyList<IExtractor> extractors = [new CppExtractor(CppSidecar.Locate(), SidecarLimits.Default)];
             var result = TracerPipeline.Run(
                 reader, new TreeExporter(repoPath), baseId, headId, workspace.Roots,
-                options.Include, options.Blank, command, SidecarLimits.Default,
+                options.Include, options.Blank, extractors,
                 renameLimit: hooks?.RenameLimit ?? GitObjectReader.DefaultRenameLimit);
 
             // D-12: the merge bases besides the one used are recorded in PR mode (null leaves the file as it was;
