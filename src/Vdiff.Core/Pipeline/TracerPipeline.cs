@@ -49,26 +49,6 @@ public static class TracerPipeline
     /// <summary>The most bytes of source one side may send to the sidecar (Phase 1 C20); later files become unmodelled.</summary>
     public const long MaxSidecarInputBytes = 256L * 1024 * 1024;
 
-    /// <summary>
-    /// Forwards to the extractor-list <c>Run</c> with the C++ sidecar as the only extractor.
-    /// Task 2 of plan 04-04 deletes it.
-    /// </summary>
-    public static PipelineResult Run(
-        GitObjectReader reader,
-        TreeExporter exporter,
-        string baseId,
-        string headId,
-        TreeRoots roots,
-        IReadOnlyList<string> cliInclude,
-        IReadOnlyList<string> cliBlank,
-        SidecarCommand command,
-        SidecarLimits limits,
-        long maxSidecarInputBytes = MaxSidecarInputBytes,
-        int renameLimit = GitObjectReader.DefaultRenameLimit) =>
-        Run(
-            reader, exporter, baseId, headId, roots, cliInclude, cliBlank, [new CppExtractor(command, limits)],
-            maxSidecarInputBytes, renameLimit);
-
     /// <param name="extractors">
     /// The registered extractors in registration order. Each claims file extensions; a path goes to the first
     /// registered extractor that claims it, and the scope's extension set is the union of all of them.

@@ -528,7 +528,7 @@ public class TreeExportTests
 
         var result = TracerPipeline.Run(
             reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
-            _sidecar.Command, SidecarLimits.Default, budget);
+            [new CppExtractor(_sidecar.Command, SidecarLimits.Default)], budget);
 
         Assert.Equal(["include/a.h", "include/b.h"], result.Head.Files.Select(f => f.Path));
         // The budget left the files out of the head side only; both models list them with the head side's code (D-11).
