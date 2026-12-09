@@ -1,13 +1,13 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 4
+current_phase: 04
 current_phase_name: Extractors
 status: executing
 stopped_at: Phase 4 context gathered
-last_updated: "2026-12-09T02:52:34.177Z"
-last_activity: 2026-12-07
-last_activity_desc: Phase 03 execution started
-state_head: 8b75921aa7dc01d2f2cc3d7996bdec7d504952da
+last_updated: "2026-12-09T09:11:58.307Z"
+last_activity: 2026-12-09
+last_activity_desc: Phase 04 execution started
+state_head: eb9bf25c2393700a16b3e230b473348edb9f80d2
 progress:
   total_phases: 9
   completed_phases: 2
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-24)
 
 **Core value:** A reviewer understands a PR's structural change (which types, members and edges changed shape) from the diagram, without reading every file.
-**Current focus:** Phase 03 — Git Layer
+**Current focus:** Phase 04 — Extractors
 
 ## Current Position
 
-Phase: 4 (Extractors) — READY TO EXECUTE
-Plan: 14 of 14
-Status: Ready to execute
-Last activity: 2026-12-07 - Completed quick task 261207-ljp: removed the Phase 03 ADO probe pipeline and its guard tests
+Phase: 04 (Extractors) — EXECUTING
+Plan: 1 of 15
+Status: Executing Phase 04
+Last activity: 2026-12-09 — Phase 04 execution started
 
 Progress: [██░░░░░░░░] 22%
 
