@@ -330,11 +330,11 @@ public class ModelDifferTests
             diff.Warnings);
     }
 
-    /// <summary>The six reasons a model can carry: the sidecar's two, the path-level one and three side-coded ones (D-11).</summary>
+    /// <summary>The six reasons a model can carry: five side-coded ones, among them the parse failures (D-11, 999.2), and the path-level one without a side.</summary>
     public static TheoryData<string> UnmodelledReasons() => new()
     {
-        ModelBuilder.ReasonParseTimeout,
-        ModelBuilder.ReasonParseError,
+        "head-parse-timeout",
+        "both-parse-error",
         ExclusionReasons.Code(ExclusionReasons.Head, ExportReasons.TooLarge),
         ExclusionReasons.Code(ExclusionReasons.Both, ExportReasons.TotalTooLarge),
         ExclusionReasons.Code(ExclusionReasons.Base, ExportReasons.Symlink),

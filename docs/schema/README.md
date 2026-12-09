@@ -67,6 +67,9 @@ The subset cannot express these, so the descriptions state them and tests enforc
 - A package's `old_version` is present exactly for states `updated` and `removed`, and its
   `new_version` exactly for `updated` and `added`.
 - `via` is present exactly on association edges, in the model and in the diff.
+- A file the parser gave up on is listed in both models' `unmodelled` with a side-coded reason (`base-`,
+  `head-` or `both-` plus `parse-timeout` or `parse-error`), the same rule as export skips (the head
+  side's reason wins when both sides fail), and contributes no type to either model.
 - The summary counts equal the number of listed items in each state.
 - Unchanged types and unchanged edges are counted, never listed. Unchanged members are never listed.
   Members have no unchanged count. The member and type state enums keep `unchanged` for symmetry.
