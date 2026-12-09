@@ -475,12 +475,12 @@ public class SidecarBoundsTests
         Assert.Equal("", stderr);
         var head = ReadJson<Vdiff.Core.Model.ModelFile>(Path.Combine(outDir, "head.model.json"));
         var big = Assert.Single(head.Unmodelled, u => u.Path == "include/gen/big.h");
-        Assert.Equal("parse-timeout", big.Reason);
+        Assert.Equal("head-parse-timeout", big.Reason);
         Assert.DoesNotContain(head.Files, f => f.Path == "include/gen/big.h");
 
         // The small header is expected to be modelled; on a heavily loaded machine it may
         // itself be labelled parse-timeout, which is tolerated, but never a crash.
-        Assert.All(head.Unmodelled, u => Assert.Equal("parse-timeout", u.Reason));
+        Assert.All(head.Unmodelled, u => Assert.Equal("head-parse-timeout", u.Reason));
         Assert.True(head.Files.Any(f => f.Path == "include/gen/small.h") || head.Unmodelled.Any(u => u.Path == "include/gen/small.h"));
 
         var diff = ReadJson<Vdiff.Core.Model.DiffFile>(Path.Combine(outDir, "diff.json"));
