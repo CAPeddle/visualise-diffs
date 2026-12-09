@@ -28,7 +28,7 @@ public class CppFixtureModelTests
         using (repo)
         {
             var outDir = Path.Combine(repo.Root, "fixture-out");
-            var run = FixtureHarness.RunCli(FixtureHarness.CliArguments(fixture, repo.RepoDir, baseId, headId, outDir), outDir);
+            var run = FixtureHarness.RunCli(FixtureHarness.CliArguments(fixture, repo.RepoDir, baseId, headId, outDir, configAsFlags: false), outDir);
             Assert.True(run.ExitCode == 0 && run.Stderr.Length == 0, $"{shape}: exit {run.ExitCode}: {run.Stderr}");
 
             check(
