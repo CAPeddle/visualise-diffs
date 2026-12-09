@@ -196,8 +196,9 @@ suffixed, and adding a file never renumbers another definition.
 - A `typedef` of an anonymous class, struct or union is named by the typedef name
   (`typedef struct { int x; } Point;` is `struct Point`), the first plain declarator when several
   are given. A named specifier keeps its own name (`typedef struct P { } Q;` is `struct P`).
-- A macro call in a class body (`DECLARE_THING(W)`) is not a member. Each one adds 1 to the file's
-  `error_nodes`, so the file reads as partial.
+- A macro call in a class body (`DECLARE_THING(W)`) is not a member. Each one adds at least 1 to the
+  file's `error_nodes` (the grammar's own missing-semicolon node counts as well when the call has no
+  semicolon), so the file reads as partial.
 - Template arguments: a class template has its plain name (`struct Box`) and a specialisation has
   its name with the arguments as written (`struct Spec<T*>`). There is no arity marker.
 - A member key is the name, then the parameter list as written with whitespace collapsed, then any

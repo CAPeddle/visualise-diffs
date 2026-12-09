@@ -133,7 +133,8 @@ pub const MAX_DEPTH: usize = 128;
 ///
 /// Types are reached by a whitelist descent over declaration containers, never by walking every
 /// node, so a function body is not entered and a local class cannot appear with a wrong scope.
-/// Unions are not extracted. Use [`extract_with_skips`] when the depth-cap skip count matters.
+/// Unions are types of kind `union`; a typedef of an anonymous class, struct or union is named by the
+/// typedef. Use [`extract_with_skips`] when the depth-cap skip count matters.
 #[cfg(test)]
 pub fn extract_types(root: Node, src: &[u8]) -> Vec<TypeInfo> {
     extract_with_skips(root, src).0
@@ -399,13 +400,17 @@ fn members_of(
 /// A macro call in a class body (`DECLARE_THING(W)`), which the grammar reads as something that is not a
 /// member. Two shapes are measured: a declaration with no type specifier whose name is neither the
 /// class's, a destructor's nor an operator's (`DECLARE_THING(W);`), and a declaration whose only
-/// declarator is parenthesised, because the macro name was read as its type (`DECLARE_THING(W) int n;`).
+/// declarator is parenthesised and whose semicolon is missing, because the macro name was read as its type
+/// (`DECLARE_THING(W) int n;`). A parenthesised field with its semicolon (`int (*p);`) stays a field.
 fn is_macro_call(decl: Node, owner: &str, src: &[u8]) -> bool {
     let mut cursor = decl.walk();
     let declarators: Vec<Node> = decl.children_by_field_name("declarator", &mut cursor).collect();
     let [declarator] = declarators.as_slice() else { return false };
     if decl.child_by_field_name("type").is_some() {
-        return declarator.kind() == "parenthesized_declarator";
+        // A real parenthesised field (`int (*p);`) has its semicolon; the misread macro call lacks it.
+        let mut children = decl.walk();
+        let missing_semicolon = decl.children(&mut children).any(|c| c.is_missing() && c.kind() == ";");
+        return declarator.kind() == "parenthesized_declarator" && missing_semicolon;
     }
     match resolve(*declarator, src, 0) {
         Some(resolved) => {
@@ -1388,6 +1393,14 @@ mod tests {
     }
 
     #[test]
+    fn harden_a_parenthesised_declarator_with_its_semicolon_is_still_a_field() {
+        let source = "struct S { int (*p); int (q); int n; };\n";
+        let t = the_only_type(source);
+        assert_eq!(members(&t), ["public field p", "public field q", "public field n"]);
+        assert_eq!(error_count(source), 0);
+    }
+
+    #[test]
     fn harden_a_macro_call_ended_by_a_semicolon_is_no_member_and_counts_exactly_one() {
         let with = "class W { DECLARE_THING(W); int n; };\n";
         let t = the_only_type(with);
@@ -1446,8 +1459,8 @@ mod tests {
 
     #[test]
     fn known_gap_a_macro_call_with_arguments_in_a_class_body_keeps_the_class_and_the_real_member() {
-        // D-11 / C36: the grammar may produce a bogus member for `DECLARE_X(Foo)`; that member is
-        // deliberately not asserted, so a grammar change in either direction is not a failure here.
+        // D-11 / C36: the grammar reads `DECLARE_X(Foo)` as a bogus member; `is_macro_call` now drops it
+        // (see the `harden_` tests, which assert the exact members). This test only keeps the class and `real`.
         let t = the_only_type("class Foo { public: DECLARE_X(Foo) int real; };\n");
         assert_eq!(t.name, "Foo");
         assert!(t.members.iter().any(|m| m.key == "real" && m.kind == "field"), "{:?}", members(&t));
