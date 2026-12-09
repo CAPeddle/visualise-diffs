@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Vdiff.Core.Process;
 
 namespace Vdiff.Core.Extraction;
@@ -65,6 +66,9 @@ public sealed record SidecarType
     public string Name { get; init; } = "";
     public string Scope { get; init; } = "";
     public IReadOnlyList<string> Bases { get; init; } = [];
+
+    /// <summary>The C++/CLI lane marker (<c>ref</c>, <c>value</c>, <c>interface</c>, <c>enum</c>, <c>native-with-managed-members</c>); absent for a native type.</summary>
+    public string? Managed { get; init; }
     public int StartByte { get; init; }
     public int EndByte { get; init; }
     public int StartLine { get; init; }
@@ -87,6 +91,9 @@ public sealed record SidecarResponse
     public string TreeSitterCpp { get; init; } = "";
     public IReadOnlyList<string> MacrosBlanked { get; init; } = [];
     public IReadOnlyList<SidecarFile>? Files { get; init; }
+
+    /// <summary>What the sidecar can do beyond the v0 baseline (<c>clr</c>); absent from an older sidecar.</summary>
+    public IReadOnlyList<string>? Features { get; init; }
 }
 
 /// <summary>
@@ -100,6 +107,16 @@ public static class CppSidecar
 {
     public const string RequestSchema = "vdiff-cpp-ts-request/v0";
     public const string ResponseSchema = "vdiff-cpp-ts/v0";
+
+    /// <summary>The <see cref="SidecarResponse.Features"/> entry that says the sidecar can scan C++/CLI files.</summary>
+    public const string ClrFeature = "clr";
+
+    /// <summary>
+    /// The failure for a request that sent a C++/CLI file to a sidecar whose answer lacks the <see cref="ClrFeature"/>
+    /// entry: an older sidecar ignores the per-file <c>clr</c> key and would return a lossy native parse.
+    /// </summary>
+    public const string MissingClrFeatureMessage =
+        "the C++ sidecar cannot scan C++/CLI files (its response lacks the clr feature); rebuild vdiff-cpp-ts or point VDIFF_CPP_TS at a current build";
 
     const string EnvironmentVariable = "VDIFF_CPP_TS";
     public const string TimeoutVariable = "VDIFF_SIDECAR_TIMEOUT_SECONDS";
@@ -183,7 +200,18 @@ public static class CppSidecar
     /// The stdin manifest (protocol v0): one JSON header line ended by a line feed, then the
     /// raw bytes of each file back to back. Lengths are byte lengths of the content.
     /// </summary>
-    public static byte[] BuildRequest(IReadOnlyList<SidecarInput> files, IReadOnlyList<string> blank, TimeSpan parseBudget)
+    public static byte[] BuildRequest(IReadOnlyList<SidecarInput> files, IReadOnlyList<string> blank, TimeSpan parseBudget) =>
+        BuildRequest(files, blank, parseBudget, new HashSet<string>());
+
+    /// <summary>One header entry of the request; <c>clr</c> is written only for a C++/CLI candidate, so a request without one is unchanged from v0.</summary>
+    sealed record RequestFile(string Path, int Len, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Clr);
+
+    /// <summary>
+    /// The same manifest with <c>"clr":true</c> on the header entry of every file whose path is in
+    /// <paramref name="clrPaths"/>, the candidates for the C++/CLI scanner (D-10).
+    /// </summary>
+    public static byte[] BuildRequest(
+        IReadOnlyList<SidecarInput> files, IReadOnlyList<string> blank, TimeSpan parseBudget, IReadOnlySet<string> clrPaths)
     {
         // The sidecar accepts 1 to 600000 ms and refuses anything else with exit 2.
         var budgetMs = (long)parseBudget.TotalMilliseconds;
@@ -197,7 +225,7 @@ public static class CppSidecar
             Schema = RequestSchema,
             Blank = blank,
             ParseBudgetMs = budgetMs,
-            Files = files.Select(f => new { f.Path, Len = f.Bytes.Length }).ToList(),
+            Files = files.Select(f => new RequestFile(f.Path, f.Bytes.Length, clrPaths.Contains(f.Path) ? true : null)).ToList(),
         };
 
         using var stream = new MemoryStream();
@@ -269,9 +297,19 @@ public static class CppSidecar
     /// (ADR-001), through <see cref="BoundedProcess"/>.
     /// </summary>
     public static SidecarResponse Extract(
-        IReadOnlyList<SidecarInput> files, IReadOnlyList<string> blank, SidecarCommand command, SidecarLimits limits)
+        IReadOnlyList<SidecarInput> files, IReadOnlyList<string> blank, SidecarCommand command, SidecarLimits limits) =>
+        Extract(files, blank, command, limits, new HashSet<string>());
+
+    /// <summary>
+    /// As above, sending the files in <paramref name="clrPaths"/> with <c>clr</c>. When any file was sent that way
+    /// and the answer lacks the <see cref="ClrFeature"/> entry the run fails with <see cref="MissingClrFeatureMessage"/>:
+    /// a sidecar that ignores the key would return a lossy native parse (T-04-20).
+    /// </summary>
+    public static SidecarResponse Extract(
+        IReadOnlyList<SidecarInput> files, IReadOnlyList<string> blank, SidecarCommand command, SidecarLimits limits,
+        IReadOnlySet<string> clrPaths)
     {
-        var request = BuildRequest(files, blank, limits.ParseBudget);
+        var request = BuildRequest(files, blank, limits.ParseBudget, clrPaths);
         var processLimits = new ProcessLimits(limits.Timeout, limits.MaxStdoutBytes, limits.MaxStderrBytes);
         var result = BoundedProcess.Run(command.File, command.LeadingArgs, processLimits, request, ChildEnvironment.Inherited());
 
@@ -285,7 +323,14 @@ public static class CppSidecar
             throw new VdiffException("the sidecar produced no output" + StderrSuffix(result));
         }
 
-        return ParseResponse(result.Stdout, limits.MaxStdoutBytes);
+        var response = ParseResponse(result.Stdout, limits.MaxStdoutBytes);
+        if (files.Any(f => clrPaths.Contains(f.Path))
+            && response.Features?.Contains(ClrFeature, StringComparer.Ordinal) != true)
+        {
+            throw new VdiffException(MissingClrFeatureMessage);
+        }
+
+        return response;
     }
 
     static string StderrSuffix(ProcessResult result)
