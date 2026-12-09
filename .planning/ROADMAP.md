@@ -24,7 +24,7 @@ trial. Each stage is verified against the five synthetic fixtures before the nex
 - SPK-02 (S2) is recorded in Phase 1 as ADR-001 (Accepted: Rust sidecar). The tracer is built on it, and it also gates the C++ extractor plan in Phase 4.
 - SPK-03 (S3) is owned by Phase 4 and attached to the C# plan. It gates that plan and the runner choice in Phase 9. **S3 is on hold pending PO decision O4** (see Phase 4).
 - SPK-01 (S1) is owned by Phase 8. It is a manual run of the synthetic sample on a scratch PR with no code dependency, so it can run at any time. It must be recorded before Phase 7 closes, because it confirms the renderer default and the trailing member-tag format, and it gates the PR-thread renderer default in Phase 8. Local Mermaid rendering is not gated by it.
-- Phase 4 holds three independent plans (U3, U4, U5) that run in parallel. O4 blocks only the C# plan.
+- Phase 4 delivers U3, U4 and U5 as 15 plans in 8 waves; plans run in parallel only where they share no file (see Phase 4). O4 is decided (the C# first pass runs on the development machine); 04-03 records it.
 
 **Coverage note:** ACC-01 (five fixtures green) is owned by Phase 2, which delivers the
 fixtures and harness red. The fixtures turn green progressively: `diff.json` in Phase 5,
@@ -201,7 +201,7 @@ Plans:
 **Goal**: Every in-scope language is extracted into `vdiff-model/v1` for both commits, and each file and language states honestly how it was extracted.
 **Depends on**: Phase 3 (and the Phase 2 model contract); Phase 1 for the tracer and the C++ packaging decision (SPK-02 / ADR-001)
 **Requirements**: R-02, R-03, R-05, R-06, R-07, R-08, R-09, SPK-03
-**Plan units**: U3, U4, U5 (three independent plans that run in parallel)
+**Plan units**: U3, U4, U5, delivered as 15 plans in 8 waves (see Plans below): a foundation stage first, because all three units edit the same pipeline, model-builder and schema files, then the language plans in parallel wherever they share no file
   - C++ plan (U3): hardens the Phase 1 tracer's sidecar and blanking pass; gated by SPK-02 / ADR-001, recorded in Phase 1.
   - C# plan (U4): opens with the S3 record (SPK-03) and is gated by it, **on hold pending PO decision O4** (see criterion 2).
   - C++/CLI scanner plan (U5): not gated.
@@ -211,7 +211,39 @@ Plans:
   3. In the cross-stack fixture the scanner places the C++/CLI wrapper type in its own "managed wrapper" lane (the managed-type declarations and `gcroot<>` members listed in R-08).
   4. Every target-specific setting (include/exclude globs, C# projects, macros to blank) is read from `.visualise-diffs.yml`, and the default exclusions (tests opt-in, `*.Designer.cs`, generated files, build output, vendored and `dist/` trees) apply unless the config overrides them.
   5. Every language and file is labelled `semantic`, `syntax-only` or `scanner`; each fallback has a stated reason; files that could not be modelled are listed; C++ is always `syntax-only`; no partial extraction is presented as complete.
-**Plans**: TBD (expected: three independent plans, one per unit, run as one parallel wave)
+**Plans**: 15 plans in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
+
+Plans:
+**Wave 1**
+- [ ] 04-01-PLAN.md — Wave 1: package approvals; `.visualise-diffs.yml` loaded from the base commit with every key validated (R-02, R-05)
+- [ ] 04-02-PLAN.md — Wave 1: sidecar C++/CLI normalisation and managed type kinds (R-08)
+- [ ] 04-03-PLAN.md — Wave 1: the S3 record (SPK-03) and the O4 decision written into the planning documents
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 04-04-PLAN.md — Wave 2: the extractor seam with one pipeline entry point, per-language labels (R-09)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 04-05-PLAN.md — Wave 3: default exclusions and the scope decision; fixtures configured through the file (R-03, R-02)
+- [ ] 04-06-PLAN.md — Wave 3: association edges for plain fields; unions, typedefs, empty and encoding cases (R-05, R-09)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 04-07-PLAN.md — Wave 4: C# through Roslyn, syntax-only end to end: minimal project reader, one walker, UTF-8 spans (R-06, R-07, R-09)
+- [ ] 04-08-PLAN.md — Wave 4: the C++/CLI lane from `.vcxproj` candidates, fail-closed sidecar feature check (R-08, R-09)
+- [ ] 04-14-PLAN.md — Wave 4: side-coded parse reasons; a one-sided parse failure excludes the path from both models (999.2, R-09)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 04-15-PLAN.md — Wave 5: C# semantic mode from cached reference packs, unresolved counts, the signature rule (R-06, R-07, R-09)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 04-09-PLAN.md — Wave 6: C# partial types and every declaration shape, documented (R-06)
+- [ ] 04-10-PLAN.md — Wave 6: the D-06 project subset and the D-01 touched-project rules (R-06, R-07, R-03)
+- [ ] 04-11-PLAN.md — Wave 6: hash-pinned reference-pack restore for every supported framework (R-06, R-07)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 04-12-PLAN.md — Wave 7: unresolved threshold, time budget, C# field associations (R-07, R-09, R-06)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 04-13-PLAN.md — Wave 8: private run on the local clone: member check and the S3 outcome (SPK-03)
 
 ### Phase 5: Differ
 **Goal**: Two models become a trustworthy structural diff: every type, member and edge carries a state, renames are matched by a pinned score, and a package-pin bump shows as one node.
@@ -291,7 +323,7 @@ pending O4. The gates are listed in the Overview.
 | 1. Offline Tracer | 18/18 | Complete    | 2026-11-19 |
 | 2. Model Contract and Fixture Harness | 13/13 | Complete    | 2026-11-24 |
 | 3. Git Layer | 14/14 | In Progress | - |
-| 4. Extractors | 0/TBD | Not started | - |
+| 4. Extractors | 0/15 | Not started | - |
 | 5. Differ | 0/TBD | Not started | - |
 | 6. Node Selector | 0/TBD | Not started | - |
 | 7. Renderers | 0/TBD | Not started | - |
