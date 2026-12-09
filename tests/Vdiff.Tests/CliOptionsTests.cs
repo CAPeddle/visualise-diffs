@@ -217,6 +217,22 @@ public class CliOptionsTests
         Assert.Throws<VdiffException>(() => CliOptions.Parse(Valid("--include", "")));
     }
 
+    [Theory]
+    [InlineData("FOO\n")]
+    [InlineData("FOO\r\n")]
+    [InlineData("\nFOO")]
+    public void A_blank_name_with_a_line_feed_is_refused_with_the_name_message_WR_06(string name)
+    {
+        var e = Assert.Throws<VdiffException>(() => CliOptions.Parse(Valid("--blank", name)));
+
+        Assert.StartsWith("a --blank name must be an ASCII identifier of at most 128 characters", e.Message);
+        Assert.False(CliOptions.IsMacroName(name));
+        Assert.True(CliOptions.IsMacroName("FOO"));
+        Assert.False(CliOptions.IsMacroName(""));
+        Assert.False(CliOptions.IsMacroName(new string('A', 129)));
+        Assert.True(CliOptions.IsMacroName(new string('A', 128)));
+    }
+
     [Fact]
     public void A_failure_exits_one_with_a_vdiff_message_on_stderr_and_nothing_on_stdout()
     {

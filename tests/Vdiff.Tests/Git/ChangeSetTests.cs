@@ -1,5 +1,6 @@
 using System.Text;
 using Vdiff.Core.Cli;
+using Vdiff.Core.Config;
 using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
@@ -365,7 +366,7 @@ public class ChangeSetTests
         using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
 
         var result = TracerPipeline.Run(
-            reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, new ScopeFilter(), [],
+            reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
             _sidecar.Command, SidecarLimits.Default);
 
         Assert.Equal(["include/color.h", "include/shape.h", "include/size.h"], result.Base.Files.Select(f => f.Path));
@@ -389,7 +390,7 @@ public class ChangeSetTests
         using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
 
         var result = TracerPipeline.Run(
-            reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, new ScopeFilter(), [],
+            reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
             _sidecar.Command, SidecarLimits.Default);
 
         Assert.Empty(result.Base.Files);
@@ -412,7 +413,7 @@ public class ChangeSetTests
         Assert.Equal("", stderrA);
         Assert.Equal("", stderrB);
         Assert.DoesNotContain(CliApp.RenameLimitLine, stdoutA);
-        Assert.Equal($"vdiff: wrote {OutputWriter.FileNames.Count} files to {outPlain}\n" + CliApp.RenameLimitLine, stdoutB);
+        Assert.Equal($"vdiff: wrote {OutputWriter.FileNames.Count} files to {outPlain}\n" + ConfigLoader.NoConfigLine + CliApp.RenameLimitLine, stdoutB);
         foreach (var name in OutputWriter.FileNames)
         {
             Assert.Equal(File.ReadAllBytes(Path.Combine(outRenamed, name)), File.ReadAllBytes(Path.Combine(outPlain, name)));
@@ -432,7 +433,7 @@ public class ChangeSetTests
         using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
 
         var result = TracerPipeline.Run(
-            reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, new ScopeFilter(), [],
+            reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
             _sidecar.Command, SidecarLimits.Default);
 
         Assert.Equal(["include/shape.h"], result.Base.Files.Select(f => f.Path));

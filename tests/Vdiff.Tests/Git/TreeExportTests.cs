@@ -7,7 +7,6 @@ using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Core.Pipeline;
-using Vdiff.Core.Scope;
 using Vdiff.Tests.Support;
 
 namespace Vdiff.Tests.Git;
@@ -528,7 +527,7 @@ public class TreeExportTests
         var budget = 2L * Encoding.UTF8.GetByteCount(body);
 
         var result = TracerPipeline.Run(
-            reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, new ScopeFilter(), [],
+            reader, new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [],
             _sidecar.Command, SidecarLimits.Default, budget);
 
         Assert.Equal(["include/a.h", "include/b.h"], result.Head.Files.Select(f => f.Path));

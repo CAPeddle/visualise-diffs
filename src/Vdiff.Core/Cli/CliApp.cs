@@ -4,7 +4,6 @@ using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Core.Pipeline;
-using Vdiff.Core.Scope;
 
 namespace Vdiff.Core.Cli;
 
@@ -197,10 +196,9 @@ public static class CliApp
                 p => FindRefusal(p, location, protectedDirectories) is null ? null : TreeRootRefusal);
 
             var command = CppSidecar.Locate();
-            var scope = new ScopeFilter(options.Include);
             var result = TracerPipeline.Run(
                 reader, new TreeExporter(repoPath), baseId, headId, workspace.Roots,
-                scope, options.Blank, command, SidecarLimits.Default,
+                options.Include, options.Blank, command, SidecarLimits.Default,
                 renameLimit: hooks?.RenameLimit ?? GitObjectReader.DefaultRenameLimit);
 
             // D-12: the merge bases besides the one used are recorded in PR mode (null leaves the file as it was;
@@ -222,6 +220,14 @@ public static class CliApp
             OutputWriter.WriteAll(held, result.Base, result.Head, result.Diff, mermaid, html, meta);
 
             stdout.Write($"vdiff: wrote {OutputWriter.FileNames.Count} files to {outPath}\n");
+
+            // Fixed-text run notes, such as the one for a base commit without a config file (D-04), come right
+            // after the success line, in order.
+            foreach (var note in result.Notes)
+            {
+                stdout.Write(note);
+            }
+
             if (result.Changes.RenameLimitHit)
             {
                 stdout.Write(RenameLimitLine);
@@ -229,8 +235,8 @@ public static class CliApp
 
             // Files outside the analysed scope that were not exported are only counted here; the in-scope
             // ones are listed in the models' unmodelled lists.
-            var outsideBase = result.BaseExport.Skipped.Count(s => !scope.IsInScope(s.Path));
-            var outsideHead = result.HeadExport.Skipped.Count(s => !scope.IsInScope(s.Path));
+            var outsideBase = result.BaseExport.Skipped.Count(s => !result.Scope.IsInScope(s.Path));
+            var outsideHead = result.HeadExport.Skipped.Count(s => !result.Scope.IsInScope(s.Path));
             if (outsideBase + outsideHead > 0)
             {
                 stdout.Write(OutsideScopeLine(outsideBase, outsideHead));
