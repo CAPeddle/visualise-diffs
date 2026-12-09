@@ -211,12 +211,12 @@ Plans:
   3. In the cross-stack fixture the scanner places the C++/CLI wrapper type in its own "managed wrapper" lane (the managed-type declarations and `gcroot<>` members listed in R-08).
   4. Every target-specific setting (include/exclude globs, C# projects, macros to blank) is read from `.visualise-diffs.yml`, and the default exclusions (tests opt-in, `*.Designer.cs`, generated files, build output, vendored and `dist/` trees) apply unless the config overrides them.
   5. Every language and file is labelled `semantic`, `syntax-only` or `scanner`; each fallback has a stated reason; files that could not be modelled are listed; C++ is always `syntax-only`; no partial extraction is presented as complete.
-**Plans**: 1/15 plans executed in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
+**Plans**: 3/15 plans executed in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
 
 Plans:
 **Wave 1**
-- [ ] 04-01-PLAN.md — Wave 1: package approvals; `.visualise-diffs.yml` loaded from the base commit with every key validated (R-02, R-05)
-- [ ] 04-02-PLAN.md — Wave 1: sidecar C++/CLI normalisation and managed type kinds (R-08)
+- [x] 04-01-PLAN.md — Wave 1: package approvals; `.visualise-diffs.yml` loaded from the base commit with every key validated (R-02, R-05)
+- [x] 04-02-PLAN.md — Wave 1: sidecar C++/CLI normalisation and managed type kinds (R-08)
 - [x] 04-03-PLAN.md — Wave 1: the S3 record (SPK-03) and the O4 decision written into the planning documents
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -322,7 +322,7 @@ target organisation is available; it must be recorded before Phase 7 closes. S3 
 | 1. Offline Tracer | 18/18 | Complete    | 2026-11-19 |
 | 2. Model Contract and Fixture Harness | 13/13 | Complete    | 2026-11-24 |
 | 3. Git Layer | 14/14 | In Progress | - |
-| 4. Extractors | 1/15 | In Progress | - |
+| 4. Extractors | 3/15 | In Progress | - |
 | 5. Differ | 0/TBD | Not started | - |
 | 6. Node Selector | 0/TBD | Not started | - |
 | 7. Renderers | 0/TBD | Not started | - |
