@@ -4,6 +4,7 @@
 //! per-file deadline and writes one UTF-8 JSON object on stdout. It never opens a repository path.
 
 mod blank;
+mod clr;
 mod extract;
 mod protocol;
 
@@ -31,16 +32,34 @@ fn process_file(
 ) -> FileResult {
     let mut bytes = file.bytes.to_vec();
     blank::blank(&mut bytes, macros);
-    match extract::parse_bounded(parser, &bytes, budget) {
+    // A file the request marks `clr` is parsed as a length-preserving normalised copy (D-12); every
+    // name, key and signature is still cut from `bytes`, the blanked original.
+    let normalised = file.clr.then(|| clr::normalise(&bytes));
+    let parsed = match &normalised {
+        Some(n) => &n.bytes,
+        None => &bytes,
+    };
+    match extract::parse_bounded(parser, parsed, budget) {
         (extract::Status::Ok, Some(tree)) => {
             let root = tree.root_node();
             // A subtree the depth cap left unvisited labels the file like a parse error does, so a
-            // partial extraction is never presented as complete (T-01-16).
-            let (types, skipped) = extract::extract_with_skips(root, &bytes);
+            // partial extraction is never presented as complete (T-01-16). So does a C++/CLI
+            // construct the normaliser cannot model, which never turns the file into a timeout or
+            // an error (D-12).
+            let (types, skipped, unmodelled) = match &normalised {
+                Some(n) => {
+                    let (types, skipped) = extract::extract_clr(root, &bytes, n);
+                    (types, skipped, n.unmodelled)
+                }
+                None => {
+                    let (types, skipped) = extract::extract_with_skips(root, &bytes);
+                    (types, skipped, 0)
+                }
+            };
             FileResult {
                 path: file.path.clone(),
                 status: extract::Status::Ok.as_str(),
-                error_nodes: extract::count_error_nodes(root) + skipped,
+                error_nodes: extract::count_error_nodes(root) + skipped + unmodelled,
                 types,
             }
         }
@@ -100,6 +119,7 @@ pub fn run(input: &[u8]) -> Result<Vec<u8>, Failure> {
         tree_sitter_cpp: TREE_SITTER_CPP_VERSION,
         macros_blanked,
         files,
+        features: protocol::FEATURES.to_vec(),
     })
 }
 
@@ -175,7 +195,7 @@ mod tests {
         let text = response_text(&request(&["B", "A", "B"], None, &[]));
         assert_eq!(
             text,
-            "{\"schema\":\"vdiff-cpp-ts/v0\",\"tree_sitter\":\"0.27.0\",\"tree_sitter_cpp\":\"0.23.4\",\"macros_blanked\":[\"A\",\"B\"],\"files\":[]}"
+            "{\"schema\":\"vdiff-cpp-ts/v0\",\"tree_sitter\":\"0.27.0\",\"tree_sitter_cpp\":\"0.23.4\",\"macros_blanked\":[\"A\",\"B\"],\"files\":[],\"features\":[\"clr\"]}"
         );
     }
 
@@ -232,5 +252,113 @@ mod tests {
         let without = response_text(&request(&[], None, &[("a.h", source)]));
         let value: serde_json::Value = serde_json::from_str(&without).expect("JSON");
         assert!(value["files"][0]["error_nodes"].as_u64().expect("number") >= 1, "{without}");
+    }
+
+    /// The synthetic cross-stack header: a `public ref class` and a native class holding a `gcroot`.
+    const ENGINE_WRAPPER: &str =
+        include_str!("../../../tests/fixtures/cross-stack/head/interop/EngineWrapper.h");
+
+    /// A request whose files carry an explicit `clr` flag.
+    fn clr_request(files: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        let files_json: Vec<String> = files
+            .iter()
+            .map(|(path, bytes, clr)| format!("{{\"path\":\"{path}\",\"len\":{},\"clr\":{clr}}}", bytes.len()))
+            .collect();
+        let header = format!(
+            "{{\"schema\":\"vdiff-cpp-ts-request/v0\",\"blank\":[],\"files\":[{}]}}\n",
+            files_json.join(",")
+        );
+        let mut input = header.into_bytes();
+        for (_, bytes, _) in files {
+            input.extend_from_slice(bytes);
+        }
+        input
+    }
+
+    fn clr_response(files: &[(&str, &[u8], bool)]) -> serde_json::Value {
+        serde_json::from_str(&response_text(&clr_request(files))).expect("JSON")
+    }
+
+    fn type_named<'a>(file: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+        file["types"]
+            .as_array()
+            .expect("types")
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("no type {name} in {file}"))
+    }
+
+    #[test]
+    fn clr_a_marked_header_yields_its_ref_class_and_the_native_gcroot_holder_with_markers() {
+        let value = clr_response(&[("EngineWrapper.h", ENGINE_WRAPPER.as_bytes(), true)]);
+        let file = &value["files"][0];
+        assert_eq!(file["status"], "ok");
+        assert_eq!(file["types"].as_array().expect("types").len(), 2, "{file}");
+
+        let wrapper = type_named(file, "EngineWrapper");
+        assert_eq!(wrapper["managed"], "ref");
+        assert_eq!(wrapper["kind"], "class");
+        assert_eq!(wrapper["scope"], "Synthetic::Interop");
+        let members: Vec<String> = wrapper["members"]
+            .as_array()
+            .expect("members")
+            .iter()
+            .map(|m| format!("{} {} {}", m["access"], m["kind"], m["key"]))
+            .collect();
+        assert_eq!(
+            members,
+            ["\"public\" \"method\" \"Speed()\"", "\"public\" \"method\" \"Boost(int amount)\""]
+        );
+
+        let events = type_named(file, "EngineEvents");
+        assert_eq!(events["managed"], "native-with-managed-members");
+        assert_eq!(events["kind"], "class");
+        let payload = &events["members"][0];
+        assert_eq!(payload["key"], "payload");
+        assert_eq!(payload["signature"], "gcroot<System::Object^> payload", "cut from the original, not the copy");
+    }
+
+    #[test]
+    fn clr_spans_of_a_managed_type_slice_the_original_bytes() {
+        let value = clr_response(&[("EngineWrapper.h", ENGINE_WRAPPER.as_bytes(), true)]);
+        let wrapper = type_named(&value["files"][0], "EngineWrapper");
+        let start = wrapper["start_byte"].as_u64().expect("start") as usize;
+        let end = wrapper["end_byte"].as_u64().expect("end") as usize;
+        let text = &ENGINE_WRAPPER.as_bytes()[start..end];
+        assert!(text.starts_with(b"class EngineWrapper"), "{}", String::from_utf8_lossy(text));
+        assert!(text.ends_with(b"}"));
+    }
+
+    #[test]
+    fn clr_the_same_text_without_the_flag_is_parsed_as_before_and_has_no_managed_field() {
+        let value = clr_response(&[("EngineWrapper.h", ENGINE_WRAPPER.as_bytes(), false)]);
+        let file = &value["files"][0];
+        assert!(file["error_nodes"].as_u64().expect("number") >= 1, "the raw parse loses the ref class: {file}");
+        for t in file["types"].as_array().expect("types") {
+            assert!(t.get("managed").is_none(), "{t}");
+        }
+        assert!(file["types"].as_array().expect("types").iter().all(|t| t["name"] != "EngineWrapper"));
+    }
+
+    #[test]
+    fn clr_every_response_carries_the_features_entry() {
+        let with = clr_response(&[("a.h", b"class A {};\n", true)]);
+        assert_eq!(with["features"], serde_json::json!(["clr"]));
+        let without = clr_response(&[("a.h", b"class A {};\n", false)]);
+        assert_eq!(without["features"], serde_json::json!(["clr"]));
+        let empty = clr_response(&[]);
+        assert_eq!(empty["features"], serde_json::json!(["clr"]));
+    }
+
+    #[test]
+    fn clr_a_file_is_marked_per_file_not_per_request() {
+        let value = clr_response(&[
+            ("n.h", b"class N { int x; };\n", false),
+            ("m.h", b"public ref class M {};\n", true),
+        ]);
+        assert_eq!(value["files"][0]["types"][0]["name"], "N");
+        assert!(value["files"][0]["types"][0].get("managed").is_none());
+        assert_eq!(value["files"][1]["types"][0]["name"], "M");
+        assert_eq!(value["files"][1]["types"][0]["managed"], "ref");
     }
 }

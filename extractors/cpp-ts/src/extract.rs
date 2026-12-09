@@ -1,5 +1,6 @@
 //! Deadline-bounded parsing, error-node counting and (task 2) type extraction.
 
+use crate::clr::Normalised;
 use crate::protocol::{MemberInfo, TypeInfo};
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
@@ -146,6 +147,32 @@ pub fn extract_with_skips(root: Node, src: &[u8]) -> (Vec<TypeInfo>, usize) {
     (walk.out, walk.skipped)
 }
 
+/// Extracts the types of a file that went through [`crate::clr::normalise`] (D-12).
+///
+/// `root` is the tree of the normalised copy and `original` the bytes the copy was made from.
+/// The walk reads every name, key and signature from `original` (so `^` survives) at the offsets the
+/// parse found in the copy, which are the same bytes because the normaliser preserves the length.
+/// Returns the types and the number of subtrees the depth cap left unvisited, as
+/// [`extract_with_skips`] does.
+pub fn extract_clr(root: Node, original: &[u8], n: &Normalised) -> (Vec<TypeInfo>, usize) {
+    let (mut types, skipped) = extract_with_skips(root, original);
+    for t in &mut types {
+        if let Ok(at) = n.markers.binary_search_by_key(&t.start_byte, |m| m.0) {
+            t.managed = Some(n.markers[at].1);
+        } else if t.members.iter().any(|m| has_managed_handle(&m.signature)) {
+            t.managed = Some("native-with-managed-members");
+        }
+    }
+    (types, skipped)
+}
+
+/// True when a member signature, in its original text, holds `gcroot<` or a `^` handle. The `^` of
+/// `operator^` is an operator, not a handle.
+fn has_managed_handle(signature: &str) -> bool {
+    signature.contains("gcroot<")
+        || signature.match_indices('^').any(|(i, _)| !signature[..i].trim_end().ends_with("operator"))
+}
+
 struct Walk<'s> {
     src: &'s [u8],
     scope: Vec<String>,
@@ -202,6 +229,7 @@ impl Walk<'_> {
             name: name.clone(),
             scope: self.scope.join("::"),
             bases: base_names(spec, self.src),
+            managed: None,
             start_byte: spec.start_byte(),
             end_byte: spec.end_byte(),
             start_line: spec.start_position().row + 1,
@@ -232,6 +260,7 @@ impl Walk<'_> {
             name: collapse(&text(name_node, self.src)),
             scope: self.scope.join("::"),
             bases,
+            managed: None,
             start_byte: spec.start_byte(),
             end_byte: spec.end_byte(),
             start_line: spec.start_position().row + 1,

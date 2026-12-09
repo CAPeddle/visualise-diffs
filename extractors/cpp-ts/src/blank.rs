@@ -5,8 +5,14 @@
 //! the raw bytes, so every byte offset and line number found later in the blanked text is also true
 //! in the original file.
 
-fn is_id(c: u8) -> bool {
+pub(crate) fn is_id(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// True when the first non-blank byte of the line `src[line_start..line_end]` is `#`: a
+/// preprocessor line, which blanking and the C++/CLI normaliser leave untouched.
+pub(crate) fn is_preprocessor_line(src: &[u8], line_start: usize, line_end: usize) -> bool {
+    src[line_start..line_end].iter().find(|&&b| b != b' ' && b != b'\t').copied() == Some(b'#')
 }
 
 /// Replaces every whole-word occurrence of each macro name with spaces, in place.
@@ -28,11 +34,7 @@ pub fn blank(src: &mut [u8], macros: &[String]) {
             .iter()
             .position(|&b| b == b'\n')
             .map_or(src.len(), |p| line_start + p);
-        let first = src[line_start..line_end]
-            .iter()
-            .find(|&&b| b != b' ' && b != b'\t')
-            .copied();
-        if first != Some(b'#') {
+        if !is_preprocessor_line(src, line_start, line_end) {
             for m in macros {
                 blank_in_line(src, line_start, line_end, m.as_bytes());
             }

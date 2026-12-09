@@ -10,6 +10,9 @@ use std::time::Duration;
 
 pub const REQUEST_SCHEMA: &str = "vdiff-cpp-ts-request/v0";
 pub const RESPONSE_SCHEMA: &str = "vdiff-cpp-ts/v0";
+/// What this sidecar can do beyond the v0 baseline, listed on every response so a client that sent
+/// a `clr` file can tell this sidecar from an older one that silently ignored the key.
+pub const FEATURES: [&str; 1] = ["clr"];
 
 /// Largest accepted header line, in bytes (excluding the line feed).
 pub const MAX_HEADER_BYTES: usize = 8 * 1024 * 1024;
@@ -50,6 +53,10 @@ struct Header {
 struct HeaderFile {
     path: String,
     len: u64,
+    /// The file is a C++/CLI candidate: scan it through the CLR normaliser (D-12). An older
+    /// sidecar ignores this key, which is why every response lists [`FEATURES`].
+    #[serde(default)]
+    clr: bool,
 }
 
 /// One file of a request: the echoed label and the bytes, borrowed from the input buffer.
@@ -57,6 +64,7 @@ struct HeaderFile {
 pub struct InputFile<'a> {
     pub path: String,
     pub bytes: &'a [u8],
+    pub clr: bool,
 }
 
 #[derive(Debug)]
@@ -125,7 +133,7 @@ pub fn parse_request(input: &[u8]) -> Result<Request<'_>, Failure> {
     for file in header.files {
         // Each length is at most `total`, which is at most 512 MiB, so it fits in usize.
         let len = file.len as usize;
-        files.push(InputFile { path: file.path, bytes: &body[offset..offset + len] });
+        files.push(InputFile { path: file.path, bytes: &body[offset..offset + len], clr: file.clr });
         offset += len;
     }
 
@@ -139,6 +147,8 @@ pub struct Response {
     pub tree_sitter_cpp: &'static str,
     pub macros_blanked: Vec<String>,
     pub files: Vec<FileResult>,
+    /// Always [`FEATURES`].
+    pub features: Vec<&'static str>,
 }
 
 #[derive(Serialize, Debug)]
@@ -152,12 +162,16 @@ pub struct FileResult {
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct TypeInfo {
-    /// "class", "struct" or "enum".
+    /// "class", "struct", "interface" or "enum".
     pub kind: &'static str,
     pub name: String,
     /// Enclosing namespaces then enclosing types, joined with `::`; empty at global scope.
     pub scope: String,
     pub bases: Vec<String>,
+    /// C++/CLI lane marker, only for a file the request marked `clr`: "ref", "value", "interface",
+    /// "enum" or "native-with-managed-members". Omitted for a native type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub managed: Option<&'static str>,
     pub start_byte: usize,
     pub end_byte: usize,
     pub start_line: usize,
@@ -168,7 +182,7 @@ pub struct TypeInfo {
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct MemberInfo {
     pub name: String,
-    /// "method", "field", "alias" or "enumerator".
+    /// "method", "field", "alias" or "enumerator"; "property" or "event" in a C++/CLI file.
     pub kind: &'static str,
     /// "public", "protected" or "private"; "none" for an enumerator.
     pub access: &'static str,
@@ -223,6 +237,15 @@ mod tests {
         assert_eq!(parsed.files[0].bytes, b"abc");
         assert_eq!(parsed.files[1].path, "b.h");
         assert_eq!(parsed.files[1].bytes, b"de");
+    }
+
+    #[test]
+    fn the_clr_flag_is_per_file_and_defaults_to_false() {
+        let header = r#"{"schema":"vdiff-cpp-ts-request/v0","files":[{"path":"a.h","len":1},{"path":"b.h","len":1,"clr":true},{"path":"c.h","len":1,"clr":false}]}"#;
+        let input = request(header, b"abc");
+        let parsed = parse_request(&input).expect("valid");
+        let flags: Vec<bool> = parsed.files.iter().map(|f| f.clr).collect();
+        assert_eq!(flags, [false, true, false]);
     }
 
     #[test]
@@ -350,6 +373,7 @@ mod tests {
                 error_nodes: 0,
                 types: vec![],
             }],
+            features: FEATURES.to_vec(),
         };
         let bytes = write_response(&response).expect("serialises");
         let text = String::from_utf8(bytes).expect("valid UTF-8");
