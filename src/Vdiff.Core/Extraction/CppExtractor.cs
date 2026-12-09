@@ -112,5 +112,5 @@ public sealed class CppExtractor : IExtractor
         new SourceSpan(type.StartByte, type.EndByte, type.StartLine, type.EndLine),
         [.. type.Members.Select(member => new ExtractedMember(
             member.Name, member.Kind, member.Access, member.Key, member.Signature,
-            new SourceSpan(member.StartByte, member.EndByte, member.StartLine, member.EndLine), null, null))]);
+            new SourceSpan(member.StartByte, member.EndByte, member.StartLine, member.EndLine), member.FieldType, null))]);
 }

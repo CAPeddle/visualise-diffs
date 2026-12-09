@@ -176,6 +176,81 @@ public class BlankingEndToEndTests
     }
 
     [Fact]
+    public void An_empty_blank_list_in_the_base_config_blanks_nothing_and_records_no_macros()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write(".visualise-diffs.yml", "blank: []\n");
+        repo.Write(HeaderPath, BaseHeader);
+        var baseId = repo.Commit("base");
+        repo.Write(HeaderPath, HeadHeader);
+        var headId = repo.Commit("head");
+
+        Assert.Equal(0, RunCli(repo, baseId, headId, [], out _));
+
+        foreach (var name in new[] { "head.model.json", "base.model.json" })
+        {
+            var model = ReadJson<ModelFile>(Path.Combine(repo.OutDir, name));
+            Assert.Empty(Assert.Single(model.Extraction.Languages, l => l.Language == "cpp").MacrosBlanked);
+            // Nothing was blanked, so the type behind the macro is still missing and the file says so.
+            Assert.DoesNotContain(model.Types, t => t.Id == "class shop::Foo");
+            Assert.True(model.Files.Single().ErrorNodes >= 1);
+        }
+    }
+
+    [Fact]
+    public void A_zero_byte_header_is_one_modelled_syntax_only_file_with_no_types_and_no_error_nodes()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write(HeaderPath, BaseHeader);
+        var baseId = repo.Commit("base");
+        repo.Write(HeaderPath, Array.Empty<byte>());
+        var headId = repo.Commit("head");
+
+        Assert.Equal(0, RunCli(repo, baseId, headId, [], out var stderr));
+        Assert.Equal("", stderr);
+
+        var head = ReadJson<ModelFile>(Path.Combine(repo.OutDir, "head.model.json"));
+        var file = Assert.Single(head.Files);
+        Assert.Equal(HeaderPath, file.Path);
+        Assert.Equal("cpp", file.Language);
+        Assert.Equal("syntax-only", file.Mode);
+        Assert.Equal(0, file.ErrorNodes);
+        Assert.Empty(head.Types);
+        Assert.Empty(head.Unmodelled);
+        Assert.Equal("syntax-only", Assert.Single(head.Extraction.Languages, l => l.Language == "cpp").Mode);
+    }
+
+    [Fact]
+    public void A_multi_byte_character_before_a_blanked_macro_leaves_every_later_offset_exact()
+    {
+        // "ü" is 2 bytes and "€" is 3, so the comment before the type is 5 bytes longer than it reads.
+        const string header = "// ü€\nclass EXPORT_API Foo {};\n";
+        using var repo = new SyntheticRepo();
+        repo.Write(".visualise-diffs.yml", "blank: [EXPORT_API]\n");
+        repo.Write(HeaderPath, With(null, header));
+        var baseId = repo.Commit("base");
+        repo.Write(HeaderPath, With(null, header + "class EXPORT_API Bar {};\n"));
+        var headId = repo.Commit("head");
+
+        Assert.Equal(0, RunCli(repo, baseId, headId, [], out var stderr));
+        Assert.Equal("", stderr);
+
+        var committed = With(null, header + "class EXPORT_API Bar {};\n");
+        var head = ReadJson<ModelFile>(Path.Combine(repo.OutDir, "head.model.json"));
+        Assert.Equal(["EXPORT_API"], head.Extraction.Languages.Single(l => l.Language == "cpp").MacrosBlanked);
+
+        var foo = head.Types.Single(t => t.Id == "class Foo");
+        Assert.Equal(IndexOf(committed, "class EXPORT_API Foo"), foo.Span.StartByte);
+        Assert.Equal("// ".Length + 5 + "\n".Length, foo.Span.StartByte);
+        Assert.StartsWith("class", Encoding.UTF8.GetString(committed, foo.Span.StartByte, foo.Span.EndByte - foo.Span.StartByte), StringComparison.Ordinal);
+
+        var bar = head.Types.Single(t => t.Id == "class Bar");
+        Assert.Equal(IndexOf(committed, "class EXPORT_API Bar"), bar.Span.StartByte);
+        Assert.Equal("class EXPORT_API Bar {}", Encoding.UTF8.GetString(committed, bar.Span.StartByte, bar.Span.EndByte - bar.Span.StartByte));
+        Assert.Equal(3, bar.Span.StartLine);
+    }
+
+    [Fact]
     public void A_byte_order_mark_stays_and_every_span_after_it_is_offset_by_exactly_three_bytes()
     {
         var (plainRepo, plainBase, plainHead) = Build();

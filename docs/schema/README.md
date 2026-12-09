@@ -107,6 +107,22 @@ change.
   symbol's full id. A written base `Document` in namespace `Synthetic.Orders` gives
   `class Synthetic.Orders.Document`.
 
+**Association edges.** One rule for every language (D-11 as amended, D-13). Only a member of kind
+`field` can create an `association` edge; properties and events do not. The edge exists only when the
+field's type resolves to a modelled type of the same language, and never to the type itself. A field
+whose type resolves to nothing modelled (`int`, `std::vector<Formatter>`, `System::Object`) gets no
+edge.
+
+- `via` is the field's member key, as it appears in the model (a repeated key carries its path suffix).
+- `to_name` is the declared type as written, without cv-qualifiers, `*`, `&`, `^`, `%` or an outer
+  `gcroot<...>`, with whitespace collapsed. Template arguments stay as written, so
+  `std::vector<Formatter>` stays as it is and, resolved without its arguments as `std::vector`, matches
+  no modelled type.
+- `cpp` and `cpp-cli` resolve `to_name` with the same rule as a base (exact fqn, else a unique
+  `::`-suffix, among types of the same language). `csharp` takes the semantic extractor's resolved
+  type id and uses it only when it is a modelled `csharp` type; the syntactic rule is never applied
+  to C#.
+
 ## Type access and partial types
 
 A type carries three optional or defaulted fields besides its names.
@@ -175,6 +191,14 @@ suffixed, and adding a file never renumbers another definition.
 - The `scope` is the enclosing namespaces joined by `::` (`shop::billing`). An anonymous namespace
   is named `(anonymous)` and an inline namespace by its own name.
 - A nested type's scope is its enclosing type's fqn (`struct n::Outer::Inner`).
+- A union is kind `union`, and its members default to `public` access. A union with no name that
+  is declared together with a variable (`union { ... } u;`) is not a type.
+- A `typedef` of an anonymous class, struct or union is named by the typedef name
+  (`typedef struct { int x; } Point;` is `struct Point`), the first plain declarator when several
+  are given. A named specifier keeps its own name (`typedef struct P { } Q;` is `struct P`).
+- A macro call in a class body (`DECLARE_THING(W)`) is not a member. Each one adds at least 1 to the
+  file's `error_nodes` (the grammar's own missing-semicolon node counts as well when the call has no
+  semicolon), so the file reads as partial.
 - Template arguments: a class template has its plain name (`struct Box`) and a specialisation has
   its name with the arguments as written (`struct Spec<T*>`). There is no arity marker.
 - A member key is the name, then the parameter list as written with whitespace collapsed, then any

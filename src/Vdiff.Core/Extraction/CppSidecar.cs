@@ -50,6 +50,9 @@ public sealed record SidecarMember
     public string Access { get; init; } = "";
     public string Key { get; init; } = "";
     public string Signature { get; init; } = "";
+
+    /// <summary>The declared type of a member of kind <c>field</c>; absent for any other member.</summary>
+    public string? FieldType { get; init; }
     public int StartByte { get; init; }
     public int EndByte { get; init; }
     public int StartLine { get; init; }

@@ -47,6 +47,7 @@ public static class ModelBuilder
         var memberDuplicates = new List<string>();
         var types = new List<TypeModel>();
         var written = new Dictionary<TypeModel, ExtractedType>(ReferenceEqualityComparer.Instance);
+        var memberKeys = new Dictionary<ExtractedMember, string>(ReferenceEqualityComparer.Instance);
         foreach (var inFile in extracted.GroupBy(t => t.File, StringComparer.Ordinal))
         {
             var seenInFile = new Dictionary<(string Language, string Plain), int>();
@@ -62,7 +63,7 @@ public static class ModelBuilder
                 var model = new TypeModel(
                     type.Language, id, fqn, type.Kind, type.Name, type.Scope, type.Access, type.Partial, type.File, type.Files,
                     type.Modifiers, [.. type.Bases.Select(b => b.Written)], type.Span,
-                    BuildMembers(type, id, inFile.Key, memberDuplicates));
+                    BuildMembers(type, id, inFile.Key, memberDuplicates, memberKeys));
                 types.Add(model);
                 written[model] = type;
             }
@@ -86,6 +87,13 @@ public static class ModelBuilder
                 b.Written,
                 null)))
             .ToList();
+
+        // One association edge per field that resolves to a modelled type of the same language (D-13). The
+        // member's final key (with any repeat suffix) is the edge's via, so it names a member of the model.
+        var candidates = new AssociationResolver.CandidateIndex(types);
+        edges.AddRange(types
+            .SelectMany(type => written[type].Members.Select(member => AssociationResolver.Resolve(member, type, candidates, memberKeys[member])))
+            .OfType<EdgeModel>());
 
         return Canonical.Canonicalise(new ModelFile(
             ModelFile.SchemaName,
@@ -150,7 +158,8 @@ public static class ModelBuilder
     static string Fqn(ExtractedType type) =>
         type.Scope.Length == 0 ? type.Name : type.Scope + (type.Language == Languages.CSharp ? "." : "::") + type.Name;
 
-    static List<MemberModel> BuildMembers(ExtractedType type, string typeId, string file, List<string> duplicates)
+    static List<MemberModel> BuildMembers(
+        ExtractedType type, string typeId, string file, List<string> duplicates, Dictionary<ExtractedMember, string> finalKeys)
     {
         // Member keys follow the same rule as type ids, with the path of the file that declares the member
         // (for the tracer, always the type's file).
@@ -171,9 +180,9 @@ public static class ModelBuilder
                      .ThenBy(m => m.Kind, StringComparer.Ordinal)
                      .ThenBy(m => m.Access, StringComparer.Ordinal))
         {
-            members.Add(new MemberModel(
-                Suffixed(member.Key, member.Key, keyCounts, seenInFile, file), member.Name, member.Kind, member.Access, [], member.Signature,
-                member.Span));
+            var key = Suffixed(member.Key, member.Key, keyCounts, seenInFile, file);
+            finalKeys[member] = key;
+            members.Add(new MemberModel(key, member.Name, member.Kind, member.Access, [], member.Signature, member.Span));
         }
 
         foreach (var (key, count) in keyCounts.Where(pair => pair.Value > 1))
