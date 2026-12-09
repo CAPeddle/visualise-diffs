@@ -91,11 +91,18 @@ public static class TracerPipeline
         // fails here (D-04); the head tree's copy, if any, is never read.
         var loaded = ConfigLoader.Load(baseListing, baseExport, cliInclude, cliBlank);
         var config = loaded.Config;
-        var scope = new ScopeFilter(config.Include, [.. extractors.SelectMany(e => e.Extensions)]);
+        var scope = new ScopeFilter(config, [.. extractors.SelectMany(e => e.Extensions)]);
         var notes = new List<string>();
         if (loaded.Note is not null)
         {
             notes.Add(loaded.Note);
+        }
+
+        // R-03: the changed files a scope rule took out are counted, never listed (counts and rule names only).
+        var exclusionLine = DefaultExclusions.ExclusionLine(CountRuleExclusions(changes, scope));
+        if (exclusionLine.Length > 0)
+        {
+            notes.Add(exclusionLine);
         }
 
         // Only changed, in-scope files are extracted, each side from its own exported tree (D-10).
@@ -176,6 +183,27 @@ public static class TracerPipeline
             [.. extractors.Select(e => e.Run)]);
 
         return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta, changes, baseExport, headExport, config, scope, notes);
+    }
+
+    /// <summary>
+    /// How many changed files each scope rule excluded. A changed file counts once, under the rule that excluded
+    /// its head side or, when that side is not excluded, its base side; a mode-only change is not extracted and
+    /// is not counted.
+    /// </summary>
+    static Dictionary<string, int> CountRuleExclusions(ChangeSet changes, ScopeFilter scope)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var entry in changes.Entries.Where(e => !IsModeOnlyChange(e)))
+        {
+            var rule = (entry.HeadKind == SideKind.Regular ? scope.Decide(entry.Path).Rule : null)
+                ?? (entry.BaseKind == SideKind.Regular ? scope.Decide(entry.BasePath).Rule : null);
+            if (rule is not null)
+            {
+                counts[rule] = counts.GetValueOrDefault(rule) + 1;
+            }
+        }
+
+        return counts;
     }
 
     static bool IsModeOnlyChange(ChangeEntry entry) =>
