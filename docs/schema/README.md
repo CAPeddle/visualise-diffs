@@ -241,6 +241,48 @@ suffixed, and adding a file never renumbers another definition.
   or a field is `<type> <name>` (`decimal Total`, `int RetryCount`), and a field declared with
   several names gives one member per name. A method is `bool Submit(Order order)`. A constructor is
   its plain type name and its parameter list (`Foo(int x)`), with no type before it.
+- Only declarations are read. The accessor methods of a property, its backing field, an implicit
+  constructor and the members a compiler adds to a record never appear. The positional parameters of
+  a record, and the parameters of a primary constructor on any type, are not members; only what the
+  body declares is.
+- A `record` is kind `record`. A `record struct` is kind `record` with the modifier `struct`; a
+  `record class` carries no extra modifier.
+- A `delegate` is kind `delegate`. It has one member, of kind `method`, named for the delegate:
+  key `D(string s)` (`D<>(T x)` when the delegate is generic), signature `int D(string s)`
+  (`T D<T>(T x)`), and the delegate's own access. The type has no signature field, and this member
+  is where a change to the parameters, the return type or the access shows.
+- The members of an enum are kind `enumerator` with access `none`, as in C++. The key is the name.
+  The signature is the name and, when the declaration gives one, its value as written (`A`,
+  `B = 2`). The underlying type is not a base.
+- An event is kind `event`, keyed by its name. Its signature starts with the keyword
+  (`event EventHandler Changed`). A field-like event declared with several names gives one member
+  per name.
+- An indexer is kind `property` named `this`, keyed `this[<parameter types as written>]`: the types
+  only, separated by a comma and a space, with a parameter modifier such as `in` kept before its
+  type (`this[int]`, `this[int, string]`). Its signature is the type, `this` and the bracketed
+  parameter list as written (`int this[int i]`).
+- An operator is kind `method` named `operator` and its token (`operator +`; `operator checked +`
+  for a checked operator). The key is that name and the parameter list (`operator +(C a, C b)`);
+  the signature is the return type, the name and the parameter list (`C operator +(C a, C b)`). A
+  conversion is named for its target type: key `operator int(C c)`, signature
+  `implicit operator int(C c)` or `explicit operator int(C c)`.
+- A finalizer is kind `method` named `~` and the type's plain name, keyed `~Name()` (no arity
+  marker, as for a constructor). Its signature is its key.
+- An explicit interface implementation (a method, property, indexer, event or operator) is named
+  with the interface as written, a dot, and the member's name (`IFoo.Bar`, `IFoo<int>.Size`,
+  `IFoo.this`). Its key and signature follow the rules above on that name (`IFoo.Bar(int x)`,
+  `IFoo<int>.this[int]`), and its access is `private`.
+- A partial type is declared with `partial` in each part. Every part of one project that has the
+  same kind, scope and name (so `Foo` and `Foo<>` stay two types) is one type, with `partial` true
+  and `files` and `file` as under Type access and partial types. Its members are those of every
+  part, in file order and then source order; a member of one kind and key in two parts is a partial
+  method or property declared in one part and implemented in another, and is listed once, from the
+  first part in that order. Its modifiers are the sorted union of the parts' modifiers. Its bases
+  are the union of the parts' written bases. Its access is the one a part declares, else the
+  language default. Parts in two projects are two types, and a declaration without `partial` is
+  never merged into one that has it, so the repeat suffixes of the previous section still apply.
+- Namespaces and types nest at most 64 deep. A file nested deeper is not walked: it reads as
+  partial, with one more `error_nodes`, and contributes no type.
 
 A shape this section does not list is added to it before an extractor emits that shape, in the
 same commit as the extractor change.
