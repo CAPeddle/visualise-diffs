@@ -265,6 +265,9 @@ public class CSharpFixtureModelTests
     public void A_declaration_level_reference_that_does_not_resolve_is_counted_once_wherever_it_appears()
     {
         using var repo = new SyntheticRepo();
+
+        // 6 of the 8 references are unresolved on purpose; a share of 1 keeps the project semantic so the counts are read in that mode.
+        repo.Write(".visualise-diffs.yml", "csharp:\n  max_unresolved_share: 1\n");
         repo.Write("lib/Lib.csproj", Project("net10.0"));
         repo.Write("lib/A.cs", "namespace Synthetic.Lib;\n\npublic class A { }\n");
         var baseId = repo.Commit("base");

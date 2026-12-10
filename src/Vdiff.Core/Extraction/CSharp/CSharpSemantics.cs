@@ -22,7 +22,7 @@ static class CSharpSemantics
     /// to a type that is in <paramref name="modelledIds"/>, the ids the walker emitted for this project, so a
     /// framework type or an error type gives no <c>to</c> and every <c>to</c> names a type of the model.
     /// </summary>
-    internal static IReadOnlyList<ExtractedType> ResolveBases(
+    internal static IReadOnlyList<ExtractedType> Resolve(
         SemanticModel model,
         IReadOnlyList<WalkedType> walked,
         IReadOnlySet<string> modelledIds,
@@ -60,17 +60,20 @@ static class CSharpSemantics
     }
 
     /// <summary>
-    /// The number of declaration-level type references in <paramref name="root"/> whose type is an error type: bases,
-    /// field, property, event and indexer types, method, operator and delegate return types, and parameter types.
-    /// Bodies are never bound, and raw diagnostics are not counted because a missing core library alone gives many
-    /// (research Pitfall 11). 04-12 uses this as the numerator of its threshold.
+    /// The declaration-level type references in <paramref name="root"/>, all of them and those whose type is an error
+    /// type: bases, field, property, event and indexer types, method, operator and delegate return types, and
+    /// parameter types. Bodies are never bound, and raw diagnostics are not counted because a missing core library
+    /// alone gives many (research Pitfall 11). The unresolved count is what a file reports as
+    /// <c>unresolved_symbols</c> and the numerator of the threshold; the total is its denominator.
     /// </summary>
-    internal static int CountUnresolved(SemanticModel model, CompilationUnitSyntax root, CancellationToken token)
+    internal static (int Total, int Unresolved) CountReferences(SemanticModel model, CompilationUnitSyntax root, CancellationToken token)
     {
+        var total = 0;
         var unresolved = 0;
         foreach (var syntax in DeclarationTypes(root.Members))
         {
             token.ThrowIfCancellationRequested();
+            total++;
             var type = model.GetTypeInfo(syntax, token).Type;
             if (type is null || type.TypeKind == TypeKind.Error)
             {
@@ -78,7 +81,7 @@ static class CSharpSemantics
             }
         }
 
-        return unresolved;
+        return (total, unresolved);
     }
 
     /// <summary>
