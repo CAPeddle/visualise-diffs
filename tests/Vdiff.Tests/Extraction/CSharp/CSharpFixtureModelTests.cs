@@ -212,4 +212,153 @@ public class CSharpFixtureModelTests
         Assert.Equal(("tools/Loose.cs", Languages.CSharp, Modes.SyntaxOnly, CSharpExtractor.ReasonNoProject), (file.Path, file.Language, file.Mode, file.FallbackReason));
         Assert.Equal("Size", Assert.Single(Assert.Single(result.Head.Types).Members).Key);
     }
+
+    static string Project(string framework) =>
+        $"<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>{framework}</TargetFramework>\n  </PropertyGroup>\n</Project>\n";
+
+    /// <summary>Every id, key and signature of a model, in model order, to compare runs that differ only in mode.</summary>
+    static List<string> Identity(ModelFile model) =>
+        [.. model.Types.SelectMany(t => t.Members
+            .Select(m => $"{t.Id} | {m.Key} | {m.Signature}")
+            .Prepend($"{t.Id} | {t.Fqn} | {string.Join(",", t.Bases)}"))];
+
+    /// <summary>Delegates to an extractor and keeps what it returned, so a test can read what the model has no field for.</summary>
+    sealed class CapturingExtractor(IExtractor inner) : IExtractor
+    {
+        public (ExtractorOutput Base, ExtractorOutput Head)? Outputs { get; private set; }
+
+        public string Name => inner.Name;
+
+        public IReadOnlyCollection<string> Extensions => inner.Extensions;
+
+        public ExtractorRun Run => inner.Run;
+
+        public (ExtractorOutput Base, ExtractorOutput Head) Extract(ExtractionSide baseSide, ExtractionSide headSide) =>
+            (Outputs = inner.Extract(baseSide, headSide)).Value;
+    }
+
+    [Fact]
+    public void Each_semantic_file_reports_its_unresolved_count_and_the_language_entry_sums_them()
+    {
+        var fixture = FixtureLoader.Load(FixtureDirectory("csharp"), FixtureKind.Synthetic);
+        var (repo, baseId, headId) = FixtureHarness.BuildSyntheticRepo(fixture);
+        using (repo)
+        {
+            using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
+            var extractor = new CapturingExtractor(new CSharpExtractor(ReferencePacks.FromEnvironment()));
+            var result = TracerPipeline.Run(
+                new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [extractor]);
+
+            var (baseOutput, headOutput) = extractor.Outputs!.Value;
+            foreach (var (output, model) in new[] { (baseOutput, result.Base), (headOutput, result.Head) })
+            {
+                // The one unresolved reference is the parameter type Order of OrderService.Submit.
+                var service = output.Files.Single(f => f.Path == "src/Synthetic.Orders/OrderService.cs");
+                Assert.Equal(1, service.UnresolvedSymbols);
+                Assert.All(output.Files.Where(f => f != service), f => Assert.Equal(0, f.UnresolvedSymbols));
+                Assert.Equal(1, Assert.Single(model.Extraction.Languages, l => l.Language == Languages.CSharp).UnresolvedSymbols);
+            }
+        }
+    }
+
+    [Fact]
+    public void A_declaration_level_reference_that_does_not_resolve_is_counted_once_wherever_it_appears()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("lib/Lib.csproj", Project("net10.0"));
+        repo.Write("lib/A.cs", "namespace Synthetic.Lib;\n\npublic class A { }\n");
+        var baseId = repo.Commit("base");
+        // Missing types in a base, a field, a property, a method return, a parameter and a constructor parameter; `int` and `A` resolve.
+        repo.Write(
+            "lib/B.cs",
+            "namespace Synthetic.Lib;\n\npublic class B : Gone1, A\n{\n    public Gone2 F;\n    public Gone3 P { get; set; }\n"
+            + "    public Gone4 M(int x, Gone5 y) { return null; }\n    public B(Gone6 z) { }\n}\n");
+        var headId = repo.Commit("head");
+
+        using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
+        var extractor = new CapturingExtractor(new CSharpExtractor(ReferencePacks.FromEnvironment()));
+        var result = TracerPipeline.Run(
+            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [extractor]);
+
+        var head = extractor.Outputs!.Value.Head;
+        Assert.Equal(6, head.Files.Single(f => f.Path == "lib/B.cs").UnresolvedSymbols);
+        Assert.Equal(0, head.Files.Single(f => f.Path == "lib/A.cs").UnresolvedSymbols);
+        Assert.Equal(6, Assert.Single(result.Head.Extraction.Languages, l => l.Language == Languages.CSharp).UnresolvedSymbols);
+
+        // A base that does not resolve has no `to`; one that does, has.
+        var edges = result.Head.Edges.Where(e => e.From.Id == "class Synthetic.Lib.B").OrderBy(e => e.ToName, StringComparer.Ordinal).ToList();
+        Assert.Equal(["A", "Gone1"], edges.Select(e => e.ToName));
+        Assert.Equal(new TypeRef(Languages.CSharp, "class Synthetic.Lib.A"), edges[0].To);
+        Assert.Null(edges[1].To);
+    }
+
+    [Fact]
+    public void Without_the_reference_pack_both_sides_are_syntax_only_with_the_same_ids_and_the_run_still_succeeds()
+    {
+        List<string>? semanticIdentity = null;
+        WithModels("csharp", (_, head) => semanticIdentity = Identity(head));
+
+        using var emptyCache = new SyntheticRepo();
+        var cache = Path.Combine(emptyCache.Root, "empty-cache");
+        Directory.CreateDirectory(cache);
+        using var scope = new EnvironmentScope(new Dictionary<string, string?>
+        {
+            [ReferencePacks.CacheVariable] = cache,
+            [ReferencePacks.OfflineVariable] = "1",
+        });
+
+        // WithModels asserts exit 0 and an empty stderr: a missing pack is a label, never a tool failure (R-07).
+        WithModels("csharp", (baseModel, head) =>
+        {
+            AssertEveryFileIsSyntaxOnlyCSharp(baseModel, CSharpExtractor.ReasonReferencePackUnavailable);
+            AssertEveryFileIsSyntaxOnlyCSharp(head, CSharpExtractor.ReasonReferencePackUnavailable);
+            Assert.Null(Assert.Single(head.Edges).To);
+            Assert.Equal(semanticIdentity, Identity(head));
+        });
+    }
+
+    [Fact]
+    public void A_target_framework_without_a_pin_row_is_syntax_only_with_unsupported_target_framework_on_both_sides()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("old/Old.csproj", Project("net5.0"));
+        repo.Write("old/Legacy.cs", "namespace Synthetic.Old;\n\npublic class Legacy\n{\n    public int Count() { return 1; }\n}\n");
+        var baseId = repo.Commit("base");
+        repo.Write("old/Legacy.cs", "namespace Synthetic.Old;\n\npublic class Legacy\n{\n    public int Count() { return 1; }\n    public void Reset() { }\n}\n");
+        var headId = repo.Commit("head");
+
+        using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
+        var result = TracerPipeline.Run(
+            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [new CSharpExtractor(ReferencePacks.FromEnvironment())]);
+
+        foreach (var model in new[] { result.Base, result.Head })
+        {
+            AssertEveryFileIsSyntaxOnlyCSharp(model, CSharpExtractor.ReasonUnsupportedTargetFramework);
+            Assert.Equal("class Synthetic.Old.Legacy", Assert.Single(model.Types).Id);
+        }
+    }
+
+    [Fact]
+    public void A_project_whose_framework_changes_between_the_sides_is_decided_once_for_both()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("app/App.csproj", Project("net10.0"));
+        repo.Write("app/Base.cs", "namespace Synthetic.App;\n\npublic class Base\n{\n}\n");
+        repo.Write("app/Derived.cs", "namespace Synthetic.App;\n\npublic class Derived : Base\n{\n}\n");
+        var baseId = repo.Commit("base");
+        repo.Write("app/App.csproj", Project("net5.0"));
+        repo.Write("app/Derived.cs", "namespace Synthetic.App;\n\npublic class Derived : Base\n{\n    public int Size;\n}\n");
+        var headId = repo.Commit("head");
+
+        using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
+        var result = TracerPipeline.Run(
+            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [new CSharpExtractor(ReferencePacks.FromEnvironment())]);
+
+        // The head framework has no pin row, so the base side, whose pack is cached, is syntax-only too: no `to` appears on one side only.
+        foreach (var model in new[] { result.Base, result.Head })
+        {
+            AssertEveryFileIsSyntaxOnlyCSharp(model, CSharpExtractor.ReasonUnsupportedTargetFramework);
+            Assert.Null(Assert.Single(model.Edges).To);
+        }
+    }
 }
