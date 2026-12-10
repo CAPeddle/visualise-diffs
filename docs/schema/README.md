@@ -283,6 +283,8 @@ suffixed, and adding a file never renumbers another definition.
   never merged into one that has it, so the repeat suffixes of the previous section still apply.
 - Namespaces and types nest at most 64 deep. A file nested deeper is not walked: it reads as
   partial, with one more `error_nodes`, and contributes no type.
+- A project is evaluated for one target framework. `TargetFramework` wins over
+  `TargetFrameworks`; when only the plural is set, the first framework it lists is evaluated.
 
 A shape this section does not list is added to it before an extractor emits that shape, in the
 same commit as the extractor change.
