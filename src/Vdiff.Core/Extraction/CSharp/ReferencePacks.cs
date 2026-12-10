@@ -57,7 +57,12 @@ public sealed class ReferencePacks
     /// <summary>The time one request may take, headers and body together. One attempt, no retry.</summary>
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(100);
 
-    /// <summary>One row per supported target framework. Any other target framework is <c>unsupported-target-framework</c>.</summary>
+    /// <summary>
+    /// One row per supported target framework. Any other target framework (<c>-windows</c> and ASP.NET Core shared
+    /// frameworks included) is <c>unsupported-target-framework</c>. Each hash was computed from the downloaded package and
+    /// matched against the nuget.org catalog <c>packageHash</c> when the row was added, and the folder was read from
+    /// the package listing (04-11); a version change is a new pin with a new check.
+    /// </summary>
     public static IReadOnlyList<PackPin> Pins { get; } =
     [
         new PackPin(
@@ -66,6 +71,75 @@ public sealed class ReferencePacks
             "10.0.15",
             "fS+R/OlE7AEqsnQ5FzHYUAR5dw4l3jF4eXpmk8dCCas0BFRd4LNlpzZ4BYcLoOOY3IM7JuEoF/1gwdgr8rfF8Q==",
             "ref/net10.0/"),
+        new PackPin(
+            "net9.0",
+            "Microsoft.NETCore.App.Ref",
+            "9.0.23",
+            "+Ry23+CwUQr6X/qIST4CXk5gqyvHInI/MSX1oqWAF0cwHcxiZN8uJqBYwgD3JytVDw4ToAqkV4G3FwXTe55YwA==",
+            "ref/net9.0/"),
+        new PackPin(
+            "net8.0",
+            "Microsoft.NETCore.App.Ref",
+            "8.0.34",
+            "QLps42KPNzKF1BPqXDJmCsUlImQbvXOs4J9ZaKJPAOGaH3Js0MCalnq213Hu93+meiiIu1GnajfDJb9EYOkBZg==",
+            "ref/net8.0/"),
+
+        // .NET Framework packs keep the assemblies under build/.NETFramework/<version>/ with the facades beneath it.
+        new PackPin(
+            "net481",
+            "Microsoft.NETFramework.ReferenceAssemblies.net481",
+            "1.0.3",
+            "7q2vMYIMeNF2TU1/z8ZStlyALlfQjPRa3eCLwTT+6ErueWvXZsKF6MkjPXU0vglvjCP/5iXxhTMPzvuWRKJ1Ew==",
+            "build/.NETFramework/v4.8.1/"),
+        new PackPin(
+            "net48",
+            "Microsoft.NETFramework.ReferenceAssemblies.net48",
+            "1.0.3",
+            "XWKgyeNadNcTQaIVvQB8BrdCNrEar6fo/de1OdQRZ9HFy0jcBSaM8IV5q64ZampsSnC8AlTsACaGZUuoFw41RA==",
+            "build/.NETFramework/v4.8/"),
+        new PackPin(
+            "net472",
+            "Microsoft.NETFramework.ReferenceAssemblies.net472",
+            "1.0.3",
+            "PvZKpFbtsxtJBi6hJyzt/iaK71qGdu9mNVpJT43+i1Wp23ym57YVuQI+BEnO/99K2pxPMEgYtz62n7yZFEgi2A==",
+            "build/.NETFramework/v4.7.2/"),
+        new PackPin(
+            "net471",
+            "Microsoft.NETFramework.ReferenceAssemblies.net471",
+            "1.0.3",
+            "Vxmc1FxJLU4hA0b2mcELn4O5S6P3AfxtlFHjg1Gw6oMaBPL8gMRt9XT+IODkzDWeJ9bX/yYN4EPiJMz9Zh/2hQ==",
+            "build/.NETFramework/v4.7.1/"),
+        new PackPin(
+            "net47",
+            "Microsoft.NETFramework.ReferenceAssemblies.net47",
+            "1.0.3",
+            "x2ENtw+CyAOV9EO1V5okeMkPkR8LGWW8F6xG+ndxwEq3GMlNmDo0CDBZtI690PP/0jMHTwlPwyQTvYBhUpGiZA==",
+            "build/.NETFramework/v4.7/"),
+        new PackPin(
+            "net462",
+            "Microsoft.NETFramework.ReferenceAssemblies.net462",
+            "1.0.3",
+            "HMn0QQmPYcJsVuKet9WA8IQbBweZvc7US88N39itSRqcn/1XOT/Kao1QiiykxU+vx8k7/zim11cVmKtunju4MA==",
+            "build/.NETFramework/v4.6.2/"),
+        new PackPin(
+            "net461",
+            "Microsoft.NETFramework.ReferenceAssemblies.net461",
+            "1.0.3",
+            "txfcwV2rUr4Dxr0r2jU637Dsx4W9Wo1PxHI5oTJPRsSsGHWV2QLS75DGm7vJ2e7sl9BMZZn174/ro3SDO/oBxg==",
+            "build/.NETFramework/v4.6.1/"),
+
+        new PackPin(
+            "netstandard2.1",
+            "NETStandard.Library.Ref",
+            "2.1.0",
+            "Jr0OqnqkaJJGEVq3w9oNQrIEteD/4QBNg3YOh1cvRjydzwop07+5aWjO/SfEYu6CwBn+dSBKXj8niEvTNy2brA==",
+            "ref/netstandard2.1/"),
+        new PackPin(
+            "netstandard2.0",
+            "NETStandard.Library",
+            "2.0.3",
+            "548M6mnBSJWxsIlkQHfbzoYxpiYFXZZSL00p4GHYv8PkiqFBnnT68mW5mGEsA/ch9fDO9GkPgkFQpWiXZN7mAQ==",
+            "build/netstandard2.0/ref/"),
     ];
 
     static readonly Regex SafeSegment = new("^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);

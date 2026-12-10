@@ -218,7 +218,7 @@ public class ReferencePackTests
     static void AssertUnavailableAndUntouched(TempCache cache, ReferencePacks packs)
     {
         Assert.False(packs.TryGetReferences("net10.0", out var dlls, out var reason));
-        Assert.Equal(CSharpExtractor.ReasonReferencePackUnavailable, reason);
+        Assert.Equal("reference-pack-unavailable", reason);
         Assert.Empty(dlls);
         Assert.Empty(Directory.Exists(cache.Path) ? Directory.EnumerateFileSystemEntries(cache.Path, "*", SearchOption.AllDirectories) : []);
     }
@@ -425,7 +425,7 @@ public class ReferencePackTests
 
         Assert.False(Packs(cache, handler, PinFor(nupkg)).TryGetReferences("net5.0", out _, out var reason));
 
-        Assert.Equal(CSharpExtractor.ReasonUnsupportedTargetFramework, reason);
+        Assert.Equal("unsupported-target-framework", reason);
         Assert.Empty(handler.Requests);
     }
 
@@ -488,6 +488,59 @@ public class ReferencePackTests
         Assert.Equal(["test.pack"], Directory.EnumerateFileSystemEntries(cache.Path).Select(Path.GetFileName));
         Assert.Equal(["1.0.0"], Directory.EnumerateFileSystemEntries(Path.GetDirectoryName(entry)!).Select(Path.GetFileName));
         Assert.True(File.Exists(Path.Combine(entry, ReferencePacks.CompleteMarker)));
+    }
+
+    // ---- the pin table (D-07) ---------------------------------------------------------------------------------
+
+    [Fact]
+    public void Every_pin_row_is_well_formed_and_each_supported_framework_has_exactly_one()
+    {
+        Assert.Equal(
+            [
+                "net10.0", "net9.0", "net8.0", "net481", "net48", "net472", "net471", "net47", "net462", "net461",
+                "netstandard2.1", "netstandard2.0",
+            ],
+            ReferencePacks.Pins.Select(p => p.Tfm));
+        Assert.Equal(ReferencePacks.Pins.Count, ReferencePacks.Pins.Select(p => p.Tfm).Distinct(StringComparer.Ordinal).Count());
+
+        foreach (var pin in ReferencePacks.Pins)
+        {
+            // A SHA-512 is 64 bytes, which is 88 base64 characters with padding.
+            Assert.Equal(88, pin.Sha512.Length);
+            Assert.Equal(64, Convert.FromBase64String(pin.Sha512).Length);
+            Assert.Matches("^[A-Za-z0-9][A-Za-z0-9.]*$", pin.PackageId);
+            Assert.Matches("^[a-z0-9.]+$", pin.PackageId.ToLowerInvariant());
+            Assert.Matches(@"^\d+\.\d+\.\d+$", pin.Version);
+            Assert.True(pin.Folder.StartsWith("ref/", StringComparison.Ordinal) || pin.Folder.StartsWith("build/", StringComparison.Ordinal), pin.Folder);
+            Assert.EndsWith("/", pin.Folder);
+            Assert.DoesNotContain("..", pin.Folder);
+            Assert.DoesNotContain('\\', pin.Folder);
+        }
+
+        // The same package at the same version has the same hash wherever it is listed.
+        Assert.All(
+            ReferencePacks.Pins.GroupBy(p => (p.PackageId, p.Version)),
+            g => Assert.Single(g.Select(p => p.Sha512).Distinct(StringComparer.Ordinal)));
+    }
+
+    [Fact]
+    [Trait("Category", "Network")]
+    public void The_real_net10_pack_restores_from_the_fixed_host_when_network_tests_are_enabled()
+    {
+        if (Environment.GetEnvironmentVariable("VDIFF_NETWORK_TESTS") != "1")
+        {
+            return;
+        }
+
+        using var cache = new TempCache();
+
+        // No handler: the restore builds its own, and the pinned hash decides whether the real package is accepted.
+        var packs = new ReferencePacks(cache.Path, offline: false);
+        Assert.True(packs.TryGetReferences("net10.0", out var dlls, out var reason), reason);
+
+        var pin = ReferencePacks.Pins.Single(p => p.Tfm == "net10.0");
+        Assert.True(File.Exists(Path.Combine(ReferencePacks.EntryDirectory(cache.Path, pin), ReferencePacks.CompleteMarker)));
+        Assert.Contains("System.Runtime.dll", dlls.Select(Path.GetFileName));
     }
 
     [Fact]
