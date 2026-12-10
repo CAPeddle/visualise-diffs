@@ -211,7 +211,7 @@ Plans:
   3. In the cross-stack fixture the scanner places the C++/CLI wrapper type in its own "managed wrapper" lane (the managed-type declarations and `gcroot<>` members listed in R-08).
   4. Every target-specific setting (include/exclude globs, C# projects, macros to blank) is read from `.visualise-diffs.yml`, and the default exclusions (tests opt-in, `*.Designer.cs`, generated files, build output, vendored and `dist/` trees) apply unless the config overrides them.
   5. Every language and file is labelled `semantic`, `syntax-only` or `scanner`; each fallback has a stated reason; files that could not be modelled are listed; C++ is always `syntax-only`; no partial extraction is presented as complete.
-**Plans**: 10/15 plans executed in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
+**Plans**: 13/15 plans executed in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
 
 Plans:
 **Wave 1**
@@ -235,9 +235,9 @@ Plans:
 - [x] 04-15-PLAN.md — Wave 5: C# semantic mode from cached reference packs, unresolved counts, the signature rule (R-06, R-07, R-09)
 
 **Wave 6** *(blocked on Wave 5 completion)*
-- [ ] 04-09-PLAN.md — Wave 6: C# partial types and every declaration shape, documented (R-06)
-- [ ] 04-10-PLAN.md — Wave 6: the D-06 project subset and the D-01 touched-project rules (R-06, R-07, R-03)
-- [ ] 04-11-PLAN.md — Wave 6: hash-pinned reference-pack restore for every supported framework (R-06, R-07)
+- [x] 04-09-PLAN.md — Wave 6: C# partial types and every declaration shape, documented (R-06)
+- [x] 04-10-PLAN.md — Wave 6: the D-06 project subset and the D-01 touched-project rules (R-06, R-07, R-03)
+- [x] 04-11-PLAN.md — Wave 6: hash-pinned reference-pack restore for every supported framework (R-06, R-07)
 
 **Wave 7** *(blocked on Wave 6 completion)*
 - [ ] 04-12-PLAN.md — Wave 7: unresolved threshold, time budget, C# field associations (R-07, R-09, R-06)
@@ -322,7 +322,7 @@ target organisation is available; it must be recorded before Phase 7 closes. S3 
 | 1. Offline Tracer | 18/18 | Complete    | 2026-11-19 |
 | 2. Model Contract and Fixture Harness | 13/13 | Complete    | 2026-11-24 |
 | 3. Git Layer | 14/14 | In Progress | - |
-| 4. Extractors | 10/15 | In Progress | - |
+| 4. Extractors | 13/15 | In Progress | - |
 | 5. Differ | 0/TBD | Not started | - |
 | 6. Node Selector | 0/TBD | Not started | - |
 | 7. Renderers | 0/TBD | Not started | - |
