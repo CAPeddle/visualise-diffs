@@ -164,7 +164,9 @@ public class CppCliLaneTests
             Assert.True(outcome.ExitCode == 0 && outcome.Stderr.Length == 0, $"exit {outcome.ExitCode}: {outcome.Stderr}");
             Assert.DoesNotContain(outcome.Head.Types, t => t.Language == Languages.CppCli);
             Assert.DoesNotContain(outcome.Head.Files, f => f.Language == Languages.CppCli);
-            Assert.All(outcome.Head.Files, f => Assert.Equal((Languages.Cpp, Modes.SyntaxOnly), Pair(f)));
+            // The fixture's Dashboard.cs is the C# extractor's (04-07); every C++ entry is plain cpp.
+            Assert.All(outcome.Head.Files.Where(f => f.Language != Languages.CSharp),
+                f => Assert.Equal((Languages.Cpp, Modes.SyntaxOnly), Pair(f)));
             Assert.DoesNotContain(outcome.Head.Extraction.Languages, l => l.Language == Languages.CppCli);
         }
     }
