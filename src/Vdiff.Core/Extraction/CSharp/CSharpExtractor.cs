@@ -44,6 +44,21 @@ public sealed class CSharpExtractor : IExtractor
     /// <summary>An item of a project file that the evaluator does not handle, or one that leaves the exported tree.</summary>
     public const string ReasonUnsupportedItem = "unsupported-item";
 
+    /// <summary>An <c>Import</c> in a project or props file.</summary>
+    public const string ReasonUnsupportedImport = "unsupported-import";
+
+    /// <summary>A <c>Target</c> or <c>UsingTask</c> in a project or props file.</summary>
+    public const string ReasonUnsupportedTarget = "unsupported-target";
+
+    /// <summary>A <c>Condition</c> outside the subset, or one over a property the evaluator does not know.</summary>
+    public const string ReasonUnsupportedCondition = "unsupported-condition";
+
+    /// <summary>A property the evaluator needs whose value it cannot evaluate, or an unknown one in an item path.</summary>
+    public const string ReasonUnsupportedProperty = "unsupported-property";
+
+    /// <summary>A project or props file, or a count of its items, over a cap (T-04-23).</summary>
+    public const string ReasonProjectTooLarge = "project-too-large";
+
     /// <summary>A changed <c>.cs</c> file that no project's compile items hold.</summary>
     public const string ReasonNoProject = "no-project";
 
