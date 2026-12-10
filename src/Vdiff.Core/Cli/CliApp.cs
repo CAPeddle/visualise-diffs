@@ -196,7 +196,7 @@ public static class CliApp
                 resolvedTreeRoot,
                 p => FindRefusal(p, location, protectedDirectories) is null ? null : TreeRootRefusal);
 
-            IReadOnlyList<IExtractor> extractors = [new CppExtractor(CppSidecar.Locate(), SidecarLimits.Default), new CSharpExtractor()];
+            IReadOnlyList<IExtractor> extractors = [new CppExtractor(CppSidecar.Locate(), SidecarLimits.Default), new CSharpExtractor(ReferencePacks.FromEnvironment())];
             var result = TracerPipeline.Run(
                 reader, new TreeExporter(repoPath), baseId, headId, workspace.Roots,
                 options.Include, options.Blank, extractors,

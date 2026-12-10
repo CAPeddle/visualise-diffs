@@ -108,7 +108,9 @@ change.
   of the same language.
 - The Roslyn C# extractor (Phase 4) resolves bases semantically, so its `to` is the resolved
   symbol's full id. A written base `Document` in namespace `Synthetic.Orders` gives
-  `class Synthetic.Orders.Document`.
+  `class Synthetic.Orders.Document`. A base that resolves to a type the model does not hold (a
+  framework type, or one declared in a project that was not extracted) has no `to`, so every `to`
+  of a model names a type of that model.
 
 **Association edges.** One rule for every language (D-11 as amended, D-13). Only a member of kind
 `field` can create an `association` edge; properties and events do not. The edge exists only when the
@@ -230,6 +232,15 @@ suffixed, and adding a file never renumbers another definition.
   `Reset(int to)`). A generic method's name carries its arity the same way (`Map<>(int x)`). A
   field, property or event key is its name. A constructor key uses the type's plain name without
   the arity marker (`Foo(int x)` in `Foo<>`).
+- A member signature is the return type or member type, one space, the name with its type
+  parameters as written (`Map<TKey, TValue>`), and, for a method or constructor, the parameter list
+  as written. Each run of whitespace, comments or line ends between two tokens counts as one space,
+  and there is none where the tokens touch. A signature carries no access modifier and no other
+  modifier (those go to `modifiers`), no attribute on the member, no accessor list, no constraint
+  clause and no body; an attribute on a parameter stays, as part of the parameter list. A property
+  or a field is `<type> <name>` (`decimal Total`, `int RetryCount`), and a field declared with
+  several names gives one member per name. A method is `bool Submit(Order order)`. A constructor is
+  its plain type name and its parameter list (`Foo(int x)`), with no type before it.
 
 A shape this section does not list is added to it before an extractor emits that shape, in the
 same commit as the extractor change.
