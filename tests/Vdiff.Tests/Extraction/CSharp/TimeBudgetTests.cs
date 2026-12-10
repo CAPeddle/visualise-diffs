@@ -260,19 +260,46 @@ public class TimeBudgetTests
 
             var (baseOutput, headOutput) = new CSharpExtractor(ReferencePacks.FromEnvironment()).Extract(side with { Side = "base" }, side);
 
-            foreach (var output in new[] { baseOutput, headOutput })
-            {
-                var files = output.Files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
-                Assert.Equal(["A/Changed.cs", "B/Changed.cs"], files.Select(f => f.Path));
-                Assert.All(files, f => Assert.Equal((Modes.SyntaxOnly, CSharpExtractor.ReasonTimeBudget, (int?)null), (f.Mode, f.FallbackReason, f.UnresolvedSymbols)));
-                Assert.Equal(["class Synthetic.A.Changed", "class Synthetic.B.Changed"], output.Types.Select(t => CSharpIds(t)).Order(StringComparer.Ordinal));
-                Assert.Equal([CSharpExtractor.TimeBudgetNote(2)], output.Notes);
-            }
+            AssertDegraded(baseOutput);
+            AssertDegraded(headOutput);
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public void A_project_only_the_head_side_cannot_finish_is_degraded_on_the_base_side_too()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "vdiff-budget-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // The base side's budget is open and the head side's hard token is already cancelled: the base side's semantic
+            // result must not be output on its own, or base and head would disagree (research Pitfall 12).
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            var baseSide = HandBuiltSide(root, ExtractionBudget.None) with { Side = "base" };
+            var headSide = HandBuiltSide(root, new ExtractionBudget(cancelled.Token, () => false));
+
+            var (baseOutput, headOutput) = new CSharpExtractor(ReferencePacks.FromEnvironment()).Extract(baseSide, headSide);
+
+            AssertDegraded(baseOutput);
+            AssertDegraded(headOutput);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    static void AssertDegraded(ExtractorOutput output)
+    {
+        var files = output.Files.OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        Assert.Equal(["A/Changed.cs", "B/Changed.cs"], files.Select(f => f.Path));
+        Assert.All(files, f => Assert.Equal((Modes.SyntaxOnly, CSharpExtractor.ReasonTimeBudget, (int?)null), (f.Mode, f.FallbackReason, f.UnresolvedSymbols)));
+        Assert.Equal(["class Synthetic.A.Changed", "class Synthetic.B.Changed"], output.Types.Select(t => CSharpIds(t)).Order(StringComparer.Ordinal));
+        Assert.Equal([CSharpExtractor.TimeBudgetNote(2)], output.Notes);
     }
 
     static string CSharpIds(ExtractedType type) => type.Kind + " " + type.Scope + "." + type.Name;
