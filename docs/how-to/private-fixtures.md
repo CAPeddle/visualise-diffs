@@ -126,6 +126,7 @@ Everything else is written under `VDIFF_PRIVATE_OUT`, which stays in the organis
 | `private-run.txt` | the console lines |
 | `fixture-report.md` | one row per shape and output, with fixed-text details |
 | `<shape>/out/` | the CLI's own output for that shape |
+| `<shape>/metrics.txt` | per side and language: files, types and members per extraction mode, unresolved symbols, fallback reasons and the CLI wall time; counts only |
 | `<shape>/diff.diff`, `<shape>/summary.diff` | the unified diff of an output that differs from its expected file |
 | `<shape>/cli-stderr.txt` | what the CLI printed on stderr, if anything |
 | `<shape>/error.txt` | the full text of a load or run error for that shape |

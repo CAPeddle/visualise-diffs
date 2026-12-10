@@ -1,7 +1,11 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Vdiff.Core;
 using Vdiff.Core.Cli;
+using Vdiff.Core.Model;
+using Vdiff.Core.Output;
 using Vdiff.Tests.Support;
 
 namespace Vdiff.Tests.Fixtures;
@@ -54,6 +58,14 @@ public static class PrivateFixtures
     /// <exception cref="FixtureException">The config holds a key other than include and blank.</exception>
     public static (IReadOnlyList<FixtureOutcome> Outcomes, FixtureRun Run) RunShape(LoadedFixture f, string outDir, string repoRoot)
     {
+        var (outcomes, run, _) = RunShapeTimed(f, outDir, repoRoot);
+        return (outcomes, run);
+    }
+
+    /// <summary><see cref="RunShape"/> plus the wall time of the CLI run alone (D-09).</summary>
+    static (IReadOnlyList<FixtureOutcome> Outcomes, FixtureRun Run, TimeSpan Wall) RunShapeTimed(
+        LoadedFixture f, string outDir, string repoRoot)
+    {
         if (f.File.Config is { Exclude: not null } or { DefaultExclusions: not null } or { Csharp: not null } or { CppCli: not null })
         {
             throw new FixtureException(ConfigRefusal, null);
@@ -61,12 +73,118 @@ public static class PrivateFixtures
 
         var args = FixtureHarness.CliArguments(f, f.File.Repo!, f.File.Base!, f.File.Head!, outDir, configAsFlags: true);
         FixtureRun run;
+        var clock = Stopwatch.StartNew();
         using (new EnvironmentScope(new Dictionary<string, string?> { [CliApp.ProtectedDirectoriesVariable] = repoRoot }))
         {
             run = FixtureHarness.RunCli(args, outDir);
         }
 
-        return (FixtureHarness.Evaluate(f, run), run);
+        clock.Stop();
+        return (FixtureHarness.Evaluate(f, run), run, clock.Elapsed);
+    }
+
+    /// <summary>The per-shape metrics file name (D-09); it is written under the private output directory only (T-04-33).</summary>
+    public const string MetricsFile = "metrics.txt";
+
+    /// <summary>
+    /// Writes <c>metrics.txt</c> into <paramref name="shapeOut"/> when the run left both model files in
+    /// <paramref name="outDir"/>. A model file that cannot be read leaves no metrics: the shape's own verdict is not
+    /// affected, and nothing is printed, because an exception message could name a path.
+    /// </summary>
+    static void WriteMetrics(string shapeOut, string outDir, TimeSpan wall)
+    {
+        var basePath = Path.Combine(outDir, OutputWriter.BaseModelFile);
+        var headPath = Path.Combine(outDir, OutputWriter.HeadModelFile);
+        if (!File.Exists(basePath) || !File.Exists(headPath))
+        {
+            return;
+        }
+
+        try
+        {
+            var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+            var baseModel = JsonSerializer.Deserialize<ModelFile>(File.ReadAllText(basePath), options);
+            var headModel = JsonSerializer.Deserialize<ModelFile>(File.ReadAllText(headPath), options);
+            if (baseModel is null || headModel is null)
+            {
+                return;
+            }
+
+            WriteText(Path.Combine(shapeOut, MetricsFile), RenderMetrics(baseModel, headModel, wall));
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            // best effort: metrics are a private extra, never a reason to fail the shape
+        }
+    }
+
+    static readonly string[] MetricModes = [Modes.Semantic, Modes.SyntaxOnly, Modes.Scanner];
+
+    /// <summary>
+    /// The text of <c>metrics.txt</c>: for the base side then the head side, and for each language in ordinal order,
+    /// the files, types and members per mode (a type and its members take the mode of the file that declares the
+    /// type), the unresolved symbol count the extractor reported, each fallback reason with the number of files that
+    /// carry it, and last the CLI wall time. The layout is fixed, numbers use the invariant culture, and the text
+    /// carries counts only; it is private and stays under <c>VDIFF_PRIVATE_OUT</c>.
+    /// </summary>
+    public static string RenderMetrics(ModelFile baseModel, ModelFile headModel, TimeSpan wall)
+    {
+        var text = new StringBuilder();
+        RenderSide(text, "base", baseModel);
+        RenderSide(text, "head", headModel);
+        text.Append(CultureInfo.InvariantCulture, $"wall_seconds: {wall.TotalSeconds:F3}\n");
+        return text.ToString();
+    }
+
+    static void RenderSide(StringBuilder text, string side, ModelFile model)
+    {
+        text.Append($"side: {side}\n");
+        var languages = model.Files.Select(f => f.Language)
+            .Concat(model.Extraction.Languages.Select(l => l.Language))
+            .Concat(model.Types.Select(t => t.Language))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(l => l, StringComparer.Ordinal);
+
+        foreach (var language in languages)
+        {
+            text.Append($"language: {language}\n");
+            var files = model.Files.Where(f => f.Language == language).ToList();
+            var modeByFile = files.GroupBy(f => f.Path, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Mode, StringComparer.Ordinal);
+            var types = model.Types.Where(t => t.Language == language).ToList();
+            foreach (var mode in MetricModes)
+            {
+                var typesInMode = types.Where(t => modeByFile.TryGetValue(t.File, out var m) && m == mode).ToList();
+                text.Append(CultureInfo.InvariantCulture,
+                    $"  {mode}: files={files.Count(f => f.Mode == mode)} types={typesInMode.Count} members={typesInMode.Sum(t => t.Members.Count)}\n");
+            }
+
+            var reported = model.Extraction.Languages.Where(l => l.Language == language).ToList();
+            var unresolved = reported.Any(l => l.UnresolvedSymbols is not null)
+                ? reported.Sum(l => l.UnresolvedSymbols ?? 0).ToString(CultureInfo.InvariantCulture)
+                : "none reported";
+            text.Append($"  unresolved_symbols: {unresolved}\n");
+
+            var reasons = files.Where(f => f.FallbackReason is not null)
+                .GroupBy(f => f.FallbackReason!, StringComparer.Ordinal)
+                .OrderBy(g => g.Key, StringComparer.Ordinal)
+                .ToList();
+            if (reasons.Count == 0)
+            {
+                text.Append("  fallback_reasons: none\n");
+            }
+
+            foreach (var reason in reasons)
+            {
+                text.Append(CultureInfo.InvariantCulture, $"  fallback_reason {reason.Key}: files={reason.Count()}\n");
+            }
+
+            foreach (var languageReason in reported.Where(l => l.FallbackReason is not null)
+                .Select(l => l.FallbackReason!).Distinct(StringComparer.Ordinal).OrderBy(r => r, StringComparer.Ordinal))
+            {
+                text.Append($"  language_fallback_reason: {languageReason}\n");
+            }
+        }
     }
 
     /// <summary>
@@ -178,7 +296,8 @@ public static class PrivateFixtures
             try
             {
                 var loaded = FixtureLoader.Load(directory, FixtureKind.Private);
-                var (outcomes, run) = RunShape(loaded, Path.Combine(shapeOut, "out"), repoRoot);
+                var (outcomes, run, wall) = RunShapeTimed(loaded, Path.Combine(shapeOut, "out"), repoRoot);
+                WriteMetrics(shapeOut, run.OutDir, wall);
                 foreach (var outcome in outcomes.Where(o => o.MismatchDiff is not null))
                 {
                     WriteText(Path.Combine(shapeOut, outcome.Row.Output + ".diff"), outcome.MismatchDiff!);
