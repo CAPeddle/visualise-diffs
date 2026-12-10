@@ -1,17 +1,24 @@
+using System.Globalization;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
+using Vdiff.Core.Config;
 using Vdiff.Core.Model;
+using Vdiff.Core.Scope;
 
 namespace Vdiff.Core.Extraction.CSharp;
 
 /// <summary>
 /// The Roslyn extractor behind the seam (R-06). It reads each side's <c>.csproj</c> files as XML data, takes the
-/// compile items of every project a changed <c>.cs</c> file belongs to, and parses them in process: no MSBuild,
-/// no analyzers and no source generators, so nothing from the analysed repository runs (D14, T-04-17). Every
-/// touched project is extracted whole, not only its changed files (D-01). The mode is decided per project from both
+/// compile items of every touched project, and parses them in process: no MSBuild, no analyzers and no source
+/// generators, so nothing from the analysed repository runs (D14, T-04-17). A project is touched when a changed
+/// <c>.cs</c> file is in its compile items, its <c>.csproj</c> changed, or the <c>Directory.Build.props</c> it imports
+/// changed; every touched project is extracted whole, not only its changed files (D-01). A changed <c>.cs</c> file no
+/// project holds is extracted alone as <c>no-project</c>. Files the scope rules or a generated-code marker exclude
+/// stay in their project's compilation but give no file, type or member (research Pitfall 9), and a file in two
+/// touched projects is output once, under the first by path, and compiled in both. The mode is decided per project from both
 /// sides before any file is parsed (research Pitfall 12), so a project can never read as resolved on one side and
 /// unresolved on the other. A project whose target framework's reference pack is in the local cache on both sides
 /// is compiled in process against the pack's assemblies as metadata references only, with no analyzers, source
@@ -34,6 +41,9 @@ public sealed class CSharpExtractor : IExtractor
     /// <summary>The project file is one the minimal reader does not handle.</summary>
     public const string ReasonUnsupportedProject = "unsupported-project";
 
+    /// <summary>An item of a project file that the evaluator does not handle, or one that leaves the exported tree.</summary>
+    public const string ReasonUnsupportedItem = "unsupported-item";
+
     /// <summary>A changed <c>.cs</c> file that no project's compile items hold.</summary>
     public const string ReasonNoProject = "no-project";
 
@@ -48,8 +58,12 @@ public sealed class CSharpExtractor : IExtractor
         internal static ProjectMode SyntaxOnly(string reason) => new(Modes.SyntaxOnly, reason, [], []);
     }
 
-    /// <summary>A file read and parsed; <c>Walked</c> is null when the walk gave up on hostile nesting.</summary>
-    sealed record ParsedFile(string Path, SyntaxTree Tree, int ErrorNodes, IReadOnlyList<CSharpSyntaxModel.WalkedType>? Walked);
+    /// <summary>
+    /// A file read and parsed; <c>Walked</c> is null when the walk gave up on hostile nesting. <c>Emit</c> is false for
+    /// a file that only feeds its project's compilation: one a scope rule or a generated-code marker excludes, or one an
+    /// earlier project already outputs.
+    /// </summary>
+    sealed record ParsedFile(string Path, SyntaxTree Tree, int ErrorNodes, IReadOnlyList<CSharpSyntaxModel.WalkedType>? Walked, bool Emit);
 
     readonly ReferencePacks _packs;
 
@@ -74,8 +88,12 @@ public sealed class CSharpExtractor : IExtractor
 
     public (ExtractorOutput Base, ExtractorOutput Head) Extract(ExtractionSide baseSide, ExtractionSide headSide)
     {
-        // No changed C# file on either side: nothing is touched, so no project file is read (a C++-only run).
-        if (baseSide.Paths.Count == 0 && headSide.Paths.Count == 0)
+        // The project files and the props files that differ between the two trees: the pipeline hands over only
+        // changed .cs paths, so a project or props change is read off the exports (a path on one side only, or other bytes).
+        var changedInputs = ChangedProjectInputs(baseSide, headSide);
+
+        // Nothing changed that C# reads: no project file is evaluated (a C++-only run reads no project).
+        if (baseSide.Paths.Count == 0 && headSide.Paths.Count == 0 && changedInputs.Count == 0)
         {
             ExtractorOutput none = new([], [], [], [], ExtractorName, []);
             return (none, none);
@@ -84,22 +102,80 @@ public sealed class CSharpExtractor : IExtractor
         var baseProjects = Evaluate(baseSide);
         var headProjects = Evaluate(headSide);
 
-        // A project is touched when a changed file is in its compile items on either side; both sides then
-        // extract all of it, so an unchanged type reads as unchanged (D-01).
-        var touched = baseProjects.Keys.Concat(headProjects.Keys)
+        // A project is touched when a changed file is in its compile items, or its project file or an imported props
+        // file changed, on either side; both sides then extract all of it, so an unchanged type reads as unchanged (D-01).
+        var touched = baseProjects.Projects.Keys.Concat(headProjects.Projects.Keys)
             .Distinct(StringComparer.Ordinal)
-            .Where(p => IsTouched(baseProjects, baseSide, p) || IsTouched(headProjects, headSide, p))
+            .Where(p => IsTouched(baseProjects, baseSide, changedInputs, p) || IsTouched(headProjects, headSide, changedInputs, p))
             .Order(StringComparer.Ordinal)
             .ToList();
 
         // The one decision point: from both sides, before any file is parsed (Pitfall 12).
-        var modes = DecideModes(touched, baseProjects, headProjects);
+        var modes = DecideModes(touched, baseProjects.Projects, headProjects.Projects);
 
         // One metadata reference per assembly file for the whole run: a pack's files are opened once, not per project.
         var references = new Dictionary<string, MetadataReference>(StringComparer.Ordinal);
-        return (
-            ExtractSide(baseSide, baseProjects, touched, modes, m => m.BaseReferences, references),
-            ExtractSide(headSide, headProjects, touched, modes, m => m.HeadReferences, references));
+        var (baseOutput, baseSkipped) = ExtractSide(baseSide, baseProjects, touched, modes, m => m.BaseReferences, references);
+        var (headOutput, headSkipped) = ExtractSide(headSide, headProjects, touched, modes, m => m.HeadReferences, references);
+
+        // Fixed text, counts only: the same lines on both sides, which the pipeline de-duplicates.
+        var notes = new List<string>();
+        if (baseProjects.Capped || headProjects.Capped)
+        {
+            notes.Add(ProjectCapNote);
+        }
+
+        var skipped = baseSkipped.Union(headSkipped, StringComparer.Ordinal).Count();
+        if (skipped > 0)
+        {
+            notes.Add(string.Create(CultureInfo.InvariantCulture, $"vdiff: {skipped} changed C# file(s) in test projects skipped (tests rule)\n"));
+        }
+
+        return (baseOutput with { Notes = notes }, headOutput with { Notes = notes });
+    }
+
+    static readonly string ProjectCapNote =
+        $"vdiff: only the first {CsprojEvaluator.MaxProjects.ToString(CultureInfo.InvariantCulture)} C# project files of a tree were read\n";
+
+    static bool IsProjectInput(string path)
+    {
+        var name = path[(path.LastIndexOf('/') + 1)..];
+        return name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Directory.Build.props", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Every project file and <c>Directory.Build.props</c> that exists on one side only or reads differently on the two.</summary>
+    static HashSet<string> ChangedProjectInputs(ExtractionSide baseSide, ExtractionSide headSide)
+    {
+        var changed = new HashSet<string>(StringComparer.Ordinal);
+        var candidates = baseSide.Export.Written.Keys.Concat(headSide.Export.Written.Keys)
+            .Where(IsProjectInput)
+            .Distinct(StringComparer.Ordinal);
+        foreach (var path in candidates)
+        {
+            baseSide.Budget.Hard.ThrowIfCancellationRequested();
+            var inBase = baseSide.Export.Written.TryGetValue(path, out var baseSize);
+            var inHead = headSide.Export.Written.TryGetValue(path, out var headSize);
+            if (inBase != inHead || (inBase && (baseSize != headSize || !SameBytes(baseSide.TreeRoot, headSide.TreeRoot, path))))
+            {
+                changed.Add(path);
+            }
+        }
+
+        return changed;
+    }
+
+    static bool SameBytes(string baseRoot, string headRoot, string path)
+    {
+        var relative = path.Replace('/', Path.DirectorySeparatorChar);
+        try
+        {
+            return File.ReadAllBytes(Path.Combine(baseRoot, relative)).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(headRoot, relative)));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -151,28 +227,87 @@ public sealed class CSharpExtractor : IExtractor
         return _packs.TryGetReferences(project.TargetFramework ?? "", out var dlls, out var reason) ? (dlls, null) : ([], reason);
     }
 
-    /// <summary>Every <c>.csproj</c> of the side's exported tree, evaluated, by project path.</summary>
-    static Dictionary<string, CsprojResult> Evaluate(ExtractionSide side)
+    /// <summary>
+    /// What one side's evaluation found: <paramref name="Projects"/> by project path (a project the tests rule skips
+    /// is not among them), <paramref name="TestItems"/> the compile items of the skipped test projects, and
+    /// <paramref name="Capped"/> whether the project count passed <see cref="CsprojEvaluator.MaxProjects"/>.
+    /// </summary>
+    sealed record SideProjects(Dictionary<string, CsprojResult> Projects, HashSet<string> TestItems, bool Capped);
+
+    /// <summary>
+    /// The side's candidate projects, evaluated: the exported <c>.csproj</c> files that match
+    /// <c>csharp.projects</c> (all when it is empty), in path order, at most <see cref="CsprojEvaluator.MaxProjects"/>.
+    /// A project whose name or folder matches the tests rule keeps only its compile items, so a changed file of it is
+    /// not read as a project-less one, and is not otherwise extracted.
+    /// </summary>
+    static SideProjects Evaluate(ExtractionSide side)
     {
         var exported = side.Export.Written.Keys.ToList();
+        var index = new PathIndex(exported);
+        var restriction = side.Config.CsharpProjects.Count > 0 ? new ScopeFilter(side.Config.CsharpProjects, [".csproj"]) : null;
+        var candidates = exported
+            .Where(p => p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase) && (restriction?.IsInScope(p) ?? true))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
         var projects = new Dictionary<string, CsprojResult>(StringComparer.Ordinal);
-        foreach (var path in exported
-                     .Where(p => p.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-                     .Order(StringComparer.Ordinal))
+        var testItems = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var path in candidates.Take(CsprojEvaluator.MaxProjects))
         {
             side.Budget.Hard.ThrowIfCancellationRequested();
-            projects[path] = CsprojEvaluator.Evaluate(side.TreeRoot, path, exported);
+            var result = CsprojEvaluator.Evaluate(side.TreeRoot, path, index);
+            if (IsTestProject(side, path))
+            {
+                testItems.UnionWith(result.CompileItems);
+            }
+            else
+            {
+                projects[path] = result;
+            }
         }
 
-        return projects;
+        return new SideProjects(projects, testItems, candidates.Count > CsprojEvaluator.MaxProjects);
     }
 
-    static bool IsTouched(IReadOnlyDictionary<string, CsprojResult> projects, ExtractionSide side, string project) =>
-        projects.TryGetValue(project, out var result) && side.Paths.Any(p => result.CompileItems.Contains(p, StringComparer.Ordinal));
+    static readonly DefaultExclusionSet TestsRuleOnly = new(true, false, false, false, false);
 
-    static ExtractorOutput ExtractSide(
+    /// <summary>
+    /// Whether the tests rule excludes the project as a whole: it is on and the rule's own test-folder spelling
+    /// matches a folder of the project's path or the project's name, read as a folder of its own. The rule's
+    /// spelling stays in <see cref="DefaultExclusions"/>; the probe path is only how a name is put to it.
+    /// </summary>
+    static bool IsTestProject(ExtractionSide side, string projectPath)
+    {
+        if (!side.Config.DefaultExclusions.Tests)
+        {
+            return false;
+        }
+
+        var slash = projectPath.LastIndexOf('/');
+        var name = Path.GetFileNameWithoutExtension(projectPath);
+        var probe = projectPath[..(slash + 1)] + name + "/" + name + ".cs";
+        return DefaultExclusions.Classify(probe, TestsRuleOnly, []) is not null;
+    }
+
+    static bool IsTouched(SideProjects side, ExtractionSide extraction, IReadOnlySet<string> changedInputs, string project)
+    {
+        if (!side.Projects.TryGetValue(project, out var result))
+        {
+            return false;
+        }
+
+        if (changedInputs.Contains(project) || result.ImportedProps.Any(changedInputs.Contains))
+        {
+            return true;
+        }
+
+        var changed = extraction.Paths.ToHashSet(StringComparer.Ordinal);
+        return result.CompileItems.Any(changed.Contains);
+    }
+
+    static (ExtractorOutput Output, HashSet<string> TestSkipped) ExtractSide(
         ExtractionSide side,
-        IReadOnlyDictionary<string, CsprojResult> projects,
+        SideProjects sideProjects,
         IReadOnlyList<string> touched,
         IReadOnlyDictionary<string, ProjectMode> modes,
         Func<ProjectMode, IReadOnlyList<string>> referencesOf,
@@ -181,14 +316,15 @@ public sealed class CSharpExtractor : IExtractor
         var files = new List<ExtractedFile>();
         var types = new List<ExtractedType>();
 
-        // A file in the compile items of two touched projects is output once, under the ordinally first project.
+        // A file in the compile items of two touched projects is output once, under the ordinally first project
+        // path, but it is parsed and compiled in each project that holds it.
         var owned = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var project in touched.Where(projects.ContainsKey))
+        foreach (var project in touched.Where(sideProjects.Projects.ContainsKey))
         {
-            var result = projects[project];
+            var result = sideProjects.Projects[project];
             var mode = modes[project];
             var options = ParseOptions(result.Defines);
-            var parsed = result.CompileItems.Where(owned.Add).Select(path => Parse(side, path, options)).ToList();
+            var parsed = result.CompileItems.Select(path => Parse(side, path, options, firstOwner: owned.Add(path))).ToList();
 
             var projectTypes = new List<ExtractedType>();
             if (mode.Mode == Modes.Semantic)
@@ -197,30 +333,33 @@ public sealed class CSharpExtractor : IExtractor
             }
             else
             {
-                AddSyntaxOnly(parsed, mode, files, projectTypes);
+                AddSyntaxOnly([.. parsed.Where(f => f.Emit)], mode, files, projectTypes);
             }
 
             types.AddRange(CSharpSyntaxModel.Finish(projectTypes));
         }
 
-        // A changed file no project holds is still extracted, alone, and labelled: it is never dropped silently.
+        // A changed file no touched project holds is still extracted, alone, and labelled: it is never dropped
+        // silently. One that a skipped test project holds is the tests rule's, so it is counted, not extracted.
+        var unowned = side.Paths.Where(p => !owned.Contains(p)).ToList();
+        var testSkipped = unowned.Where(sideProjects.TestItems.Contains).ToHashSet(StringComparer.Ordinal);
         var noProject = new List<ExtractedType>();
         var noProjectOptions = ParseOptions(CsprojEvaluator.NoProjectDefines);
         AddSyntaxOnly(
-            [.. side.Paths.Where(owned.Add).Select(path => Parse(side, path, noProjectOptions))],
+            [.. unowned.Where(p => !testSkipped.Contains(p)).Select(path => Parse(side, path, noProjectOptions, firstOwner: true)).Where(f => f.Emit)],
             ProjectMode.SyntaxOnly(ReasonNoProject),
             files,
             noProject);
 
         types.AddRange(CSharpSyntaxModel.Finish(noProject));
 
-        return new ExtractorOutput(files, types, [], [], ExtractorName, []);
+        return (new ExtractorOutput(files, types, [], [], ExtractorName, []), testSkipped);
     }
 
     static CSharpParseOptions ParseOptions(IReadOnlyList<string> defines) =>
         new(LanguageVersion.Latest, DocumentationMode.None, SourceCodeKind.Regular, defines);
 
-    static ParsedFile Parse(ExtractionSide side, string path, CSharpParseOptions options)
+    static ParsedFile Parse(ExtractionSide side, string path, CSharpParseOptions options, bool firstOwner)
     {
         var token = side.Budget.Hard;
         token.ThrowIfCancellationRequested();
@@ -230,15 +369,47 @@ public sealed class CSharpExtractor : IExtractor
         // The text is the one the offset table was built with, so a tree position is a table position.
         var tree = CSharpSyntaxTree.ParseText(SourceText.From(offsets.Text), options, path, token);
         var errorNodes = tree.GetDiagnostics(token).Count(d => d.Severity == DiagnosticSeverity.Error);
+        var emit = firstOwner && !IsSuppressed(side, path, tree, token);
         try
         {
-            return new ParsedFile(path, tree, errorNodes, CSharpSyntaxModel.WalkDeclarations(tree, path, offsets));
+            return new ParsedFile(path, tree, errorNodes, CSharpSyntaxModel.WalkDeclarations(tree, path, offsets), emit);
         }
         catch (InsufficientExecutionStackException)
         {
             // Nesting too deep to walk: the file reads as partial rather than the run failing (R-07).
-            return new ParsedFile(path, tree, errorNodes + 1, null);
+            return new ParsedFile(path, tree, errorNodes + 1, null, emit);
         }
+    }
+
+    /// <summary>
+    /// Whether a file's output is suppressed (R-03, research Pitfall 9): a scope rule excludes its path (the scope's
+    /// own decision, so the rules and the <c>exclude</c> globs live in one place), or, with the <c>generated</c> rule
+    /// on, a comment before its first token holds <c>&lt;auto-generated</c> or <c>&lt;autogenerated</c>. Such a file is
+    /// still compiled with its project.
+    /// </summary>
+    static bool IsSuppressed(ExtractionSide side, string path, SyntaxTree tree, CancellationToken token)
+    {
+        if (side.Scope.Decide(path).Rule is not null)
+        {
+            return true;
+        }
+
+        if (!side.Config.DefaultExclusions.Generated)
+        {
+            return false;
+        }
+
+        foreach (var trivia in tree.GetRoot(token).GetFirstToken(includeZeroWidth: true).LeadingTrivia)
+        {
+            if (trivia.Kind() is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia
+                && (trivia.ToString().Contains("<auto-generated", StringComparison.OrdinalIgnoreCase)
+                    || trivia.ToString().Contains("<autogenerated", StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     static void AddSyntaxOnly(IReadOnlyList<ParsedFile> parsed, ProjectMode mode, List<ExtractedFile> files, List<ExtractedType> types)
@@ -284,11 +455,12 @@ public sealed class CSharpExtractor : IExtractor
             metadata,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, concurrentBuild: false));
         var modelledIds = parsed
+            .Where(f => f.Emit)
             .SelectMany(f => f.Walked ?? [])
             .Select(w => CSharpSemantics.WalkedId(w.Type))
             .ToHashSet(StringComparer.Ordinal);
 
-        foreach (var file in parsed)
+        foreach (var file in parsed.Where(f => f.Emit))
         {
             if (file.Walked is null)
             {
