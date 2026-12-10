@@ -39,10 +39,104 @@ public static class CSharpSyntaxModel
     internal sealed record WalkedType(ExtractedType Type, BaseTypeDeclarationSyntax Declaration);
 
     /// <summary>
-    /// The project's walked types as the extractor outputs them. It returns its input unchanged in this plan;
-    /// 04-09 merges the parts of partial types here.
+    /// The project's walked types as the extractor outputs them: the parts of each partial type merged into one
+    /// (README, Type access and partial types), every other type unchanged so <c>ModelBuilder</c> applies its repeat
+    /// suffixes. Parts are grouped by (kind, scope, name), so <c>Foo</c> and <c>Foo&lt;&gt;</c> stay two types and a
+    /// non-partial declaration of the same id is never merged into a partial one. A merged type takes the place of its
+    /// first part in the list, and the result does not depend on the order the parts arrive in.
     /// </summary>
-    public static IReadOnlyList<ExtractedType> Finish(IReadOnlyList<ExtractedType> types) => types;
+    public static IReadOnlyList<ExtractedType> Finish(IReadOnlyList<ExtractedType> types)
+    {
+        if (!types.Any(t => t.Partial))
+        {
+            return types;
+        }
+
+        var enclosingKinds = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var type in types)
+        {
+            enclosingKinds.TryAdd(Fqn(type), type.Kind);
+        }
+
+        var groups = types
+            .Where(t => t.Partial)
+            .GroupBy(t => (t.Kind, t.Scope, t.Name))
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var finished = new List<ExtractedType>(types.Count);
+        var merged = new HashSet<(string, string, string)>();
+        foreach (var type in types)
+        {
+            if (!type.Partial)
+            {
+                finished.Add(type);
+            }
+            else if (merged.Add((type.Kind, type.Scope, type.Name)))
+            {
+                finished.Add(Merge(groups[(type.Kind, type.Scope, type.Name)], enclosingKinds));
+            }
+        }
+
+        return finished;
+    }
+
+    static string Fqn(ExtractedType type) => type.Scope.Length == 0 ? type.Name : type.Scope + "." + type.Name;
+
+    /// <summary>
+    /// One type from the parts of a partial type. <c>file</c> is the ordinally first file that holds a part and the
+    /// span is the earliest part's in it; members follow in file order, then source order. A member of the same kind
+    /// and key in two parts is a partial method or property declared in one part and implemented in the other, so it
+    /// is one member, the first in that order.
+    /// </summary>
+    static ExtractedType Merge(List<ExtractedType> parts, IReadOnlyDictionary<string, string> enclosingKinds)
+    {
+        var ordered = parts
+            .OrderBy(p => p.File, StringComparer.Ordinal)
+            .ThenBy(p => p.Span.StartByte)
+            .ThenBy(p => p.Span.EndByte)
+            .ToList();
+        var first = ordered[0];
+
+        // A part that names no access gets the language default, so the declared access is the one that differs from it.
+        var access = ordered.Select(p => p.Access).FirstOrDefault(a => a != DefaultAccess(first, enclosingKinds)) ?? first.Access;
+
+        var members = new List<ExtractedMember>();
+        var owner = new Dictionary<(string Kind, string Key), int>();
+        for (var part = 0; part < ordered.Count; part++)
+        {
+            foreach (var member in ordered[part].Members)
+            {
+                if (owner.TryGetValue((member.Kind, member.Key), out var earlier) && earlier != part)
+                {
+                    continue;
+                }
+
+                owner[(member.Kind, member.Key)] = part;
+                members.Add(member);
+            }
+        }
+
+        var bases = ordered
+            .SelectMany(p => p.Bases)
+            .GroupBy(b => b.Written, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new ExtractedBase(g.Key, g.Select(b => b.ResolvedId).FirstOrDefault(id => id is not null)))
+            .ToList();
+
+        return first with
+        {
+            Access = access,
+            Files = [.. ordered.Select(p => p.File).Distinct(StringComparer.Ordinal)],
+            Modifiers = [.. ordered.SelectMany(p => p.Modifiers).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+            Bases = bases,
+            Members = members,
+        };
+    }
+
+    /// <summary>The access a C# type has when its declaration names none (README Identity, csharp).</summary>
+    static string DefaultAccess(ExtractedType type, IReadOnlyDictionary<string, string> enclosingKinds) =>
+        type.Scope.Length > 0 && enclosingKinds.TryGetValue(type.Scope, out var kind)
+            ? kind == "interface" ? "public" : "private"
+            : "internal";
 
     /// <summary>
     /// The tokens of <paramref name="node"/> as written, with each run of whitespace, comments or line ends
