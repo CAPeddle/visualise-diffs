@@ -21,9 +21,9 @@ affects: [04-12, 04-13, Phase 5]
 actuals:
   tokens: 24100
   tasks: 3
-  commits: 4
+  commits: 6
 plan_head_before: c9744fee33e0dd967ec0a367a3b088449a3eb503
-plan_head_after: 7f22adec2443f71677d62445d9ec0bbb4a4f3975
+plan_head_after: bedc3e7c38f5b5c023743bbe52baf015cc19cc05
 
 tech-stack:
   added: []
@@ -48,6 +48,8 @@ key-decisions:
   - "Conditions are strict: any unsupported condition on a PropertyGroup, property, ItemGroup, Compile or Using gives unsupported-condition; the Condition of an item type the evaluator ignores (PackageReference and the like) is not evaluated"
   - "Case-insensitive path matching for compile items, as MSBuild does on Windows and macOS; the exported spelling is what is kept"
   - "Compile items passing the 20,000 cap keep the first 20,000 in ordinal order and the project reads project-too-large"
+  - "A plural-only multi-targeted project pins its first framework as a global TargetFramework and reads the properties again, so a condition on TargetFramework anywhere in the project holds for the evaluated framework (MSBuild's inner build)"
+  - "A project's modelled ids exclude only files suppressed by a rule or marker; a file an earlier project outputs still counts, so a base resolving to a shared type gets its `to`"
 
 patterns-established:
   - "CapturingExtractor wrapper (copied per test class) to read ExtractedFile.UnresolvedSymbols, which the model has no field for"
@@ -81,8 +83,9 @@ status: complete
 2. **Task 2: the D-06 project evaluator subset** - `5f60995` (feat)
 3. **Task 3: implicit usings and defines in the C# compilation** - `ad47d21` (feat)
 4. **Comment only: the evaluator's summary names its seven reason spellings** - `7f22ade` (docs; the plan's acceptance grep wants `unsupported-condition` in CsprojEvaluator.cs, and the spelling lived only in `CSharpExtractor`)
+5. **Review fix: a pinned framework for plural-only projects; a shared type is modelled in every project** - `bedc3e7` (fix, see Deviations 6). The frontmatter `commits: 6` is the measured count and includes the first SUMMARY commit `41c8142`.
 
-The tracer feedback gate: Task 1's `<verify>` filter (`CSharpProjectScopeTests`, `CSharpFixtureModelTests`, `DefaultExclusionTests`) was re-run end to end before the commit and before Task 2 began: 67 passed, 0 failed. The props-only test was written first and run before the rest was built, as the pipeline might have short-circuited upstream of the extractors; it did not.
+The tracer feedback gate: Task 1's `<verify>` filter (`CSharpProjectScopeTests`, `CSharpFixtureModelTests`, `DefaultExclusionTests`) was re-run end to end before the commit and before Task 2 began: 67 passed, 0 failed. Its props-only and project-file-only tests drive `TracerPipeline.Run`, which does not short-circuit on a run with no in-scope changed file. The same two cases were added through the command line (`CliApp.Run`, exit 0, empty stderr, both models list the projects' files) in the review fix `bedc3e7`, so the plan's "through the CLI" is covered there, not in the tracer commit.
 
 ## Deviations from Plan
 
@@ -107,7 +110,13 @@ The tracer feedback gate: Task 1's `<verify>` filter (`CSharpProjectScopeTests`,
 **5. [Process] RED evidence**
 - Task 2: `CsprojEvaluatorTests` was run against the 04-07 reader first: 26 of 33 failed, then 0 after the evaluator. Task 3: the new tests were run first: 3 failed (two usings cases and the LangVersion case of deviation 4), the rest already held because defines, empty projects and empty files were done by Tasks 1 and 2. Task 1's tests passed on first run, so I checked they are not vacuous with a mutation (`changedInputs` forced empty): the three props and project-file tests failed, then the code was restored. Each task is one commit, as the plan specifies, rather than a test commit ahead of a feature commit.
 
-**6. [Process] Commit attribution trailer**
+**6. [Rule 1 - Bug] Review fixes after the summary was first written**
+- **A plural-only project and a condition on `TargetFramework`.** With only `TargetFrameworks` set, `TargetFramework` was seeded empty and set after the property pass, so a `PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'"` read an empty value, was skipped, and gave no reason, which is a guess. The first listed framework is now pinned as a global property and the properties are read again with it (a project body cannot override it). Seen failing with the pin disabled (1 failure), then passing.
+- **A base resolving to a file another project outputs.** `modelledIds` came from the files a project emits, so in project B a base resolving to a type of the shared file (output under project A) got no `to` although the model holds that type. `ParsedFile` now has `Suppressed` (the file's own exclusion) beside `Emit`, and `modelledIds` uses `Suppressed`. Seen failing with the old filter restored, then passing.
+- **Tests added:** props-only and project-file-only through the command line, the 512-project cap with its run note (built by hand around `CSharpExtractor.Extract`, no git), the tests-rule run note.
+- **Commit:** bedc3e7
+
+**7. [Process] Commit attribution trailer**
 - The commits carry `Claude Sonnet 5.5`, the model that did the work, as the harness reminder directs.
 
 ## Authentication Gates
@@ -116,10 +125,11 @@ None.
 
 ## Verification
 
-- Full suite on the code of `ad47d21` (`dotnet build vdiff.sln -c Release` then `dotnet test vdiff.sln -c Release --no-build --filter "Category!=MermaidCli"`): `Passed! - Failed: 0, Passed: 1701, Skipped: 0, Total: 1701` (28 m 1 s). The one later commit, `7f22ade`, changes a doc comment only; I rebuilt and re-ran `CsprojEvaluatorTests` (33 passed) but did not repeat the 28 min suite. The Fixtures ratchet printed no "unexpectedly matches the golden" message, so no `fixture.yml` state changed. Earlier filtered runs: tasks 1 to 3 filters 116 and 215 passed.
+- Full suite on the final code (`bedc3e7`, `dotnet build vdiff.sln -c Release` then `dotnet test vdiff.sln -c Release --no-build --filter "Category!=MermaidCli"`): `Passed! - Failed: 0, Passed: 1705, Skipped: 0, Total: 1705` (22 m 50 s). The Fixtures ratchet printed no "unexpectedly matches the golden" message, so no `fixture.yml` state changed. Only `.planning/` files change after the production commit `bedc3e7`.
+- Filtered runs on the way: Task 1 filter 67 passed; Task 2 filters 33 (evaluator) and 116 (all C# tests) passed; the Task 3 tests failed 3 before the compilation change (two usings cases and the LangVersion case of Deviation 4), 1 after it, then the helper-level replacement ran in a 215-test run (scope tests plus `Category=Fixtures`) with 212 passed and 3 failed, which was my own `LanguageVersion` versus `SpecifiedLanguageVersion` mistake in the new theory, then the scope tests passed 27; after the review fix the scope and evaluator tests passed 64.
 - `cargo test --locked --manifest-path extractors/cpp-ts/Cargo.toml`: 158 passed, 0 failed (no Rust file changed).
 - `check-public-diff.sh --cached` printed `clean` before every commit.
-- Acceptance greps: `no-project` in CSharpExtractor.cs (at least 1), `auto-generated` in CSharpExtractor.cs (at least 1), `Directory.Build.props` in CsprojEvaluator.cs and CSharpProjectScopeTests.cs, `unsupported-condition` and `ImplicitUsings` in CsprojEvaluator.cs, `global using` in CSharpExtractor.cs (2).
+- Acceptance greps: `no-project` in CSharpExtractor.cs 2, `auto-generated` 2, `global using` 2, `unsupported-condition` in CsprojEvaluator.cs 1, `ImplicitUsings` 4, `Directory.Build.props` in CsprojEvaluator.cs 5 and in CSharpProjectScopeTests.cs 3.
 
 ## Known Stubs
 
@@ -132,6 +142,7 @@ None.
 - Only the nearest `Directory.Build.props` is imported; a props file that imports another (the usual `GetPathOfFileAbove` chain) reads `unsupported-import`. `Directory.Build.targets`, `.sln` files and project references are not considered.
 - A compile item that is unreadable or skipped by the export on one side only is still not filtered by the pipeline's both-sides exclusion (04-07's note): a file in a compile set that exists on one side only reads as added or removed. Default exclusions inside C# projects, the other half of that note, are closed through `ScopeFilter.Decide`.
 - `Decide` returns no rule for a path the include globs do not match, so a designer or generated-by-name file outside the include globs and linked into a project would be output. The content marker is unaffected.
+- `MaxProjects` is tested through `CSharpExtractor.Extract` with a hand-built side; no test exercises the 20,000-item cap through the pipeline (the evaluator test does, with a listed-only tree).
 - Compile-item and glob matching is case-insensitive (MSBuild's behaviour on Windows and macOS), while the config globs (`include`, `exclude`, `csharp.projects`) stay case-sensitive as before.
 - Global usings are added only to a semantic project's compilation; a syntax-only project does not need them.
 - The time budget is still not wired (04-12); the evaluator and the touched-project scan are bounded by the caps only.
@@ -143,4 +154,4 @@ None beyond the plan's register. T-04-23 (caps: 512 projects per side, 20,000 co
 ## Self-Check: PASSED
 
 - Files found: CsprojEvaluator.cs, CSharpExtractor.cs, CsprojEvaluatorTests.cs, CSharpProjectScopeTests.cs.
-- Commits found as ancestors of HEAD: `7bbb463`, `5f60995`, `ad47d21`, `7f22ade`.
+- Commits found as ancestors of HEAD: `7bbb463`, `5f60995`, `ad47d21`, `7f22ade`, `bedc3e7`.
