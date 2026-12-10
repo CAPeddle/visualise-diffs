@@ -1,3 +1,5 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Vdiff.Core.Extraction;
 using Vdiff.Core.Extraction.CSharp;
 using Vdiff.Core.Git;
@@ -275,5 +277,138 @@ public class CSharpProjectScopeTests
             // B still compiles the shared file, so the field type in B1 resolves.
             Assert.Equal(0, output.Files.Single(f => f.Path == "src/B/B1.cs").UnresolvedSymbols);
         }
+    }
+
+    static int Unresolved(ExtractorOutput output, string path) => output.Files.Single(f => f.Path == path).UnresolvedSymbols!.Value;
+
+    [Fact]
+    public void Implicit_usings_reach_the_compilation_and_the_synthetic_file_is_never_output()
+    {
+        foreach (var (properties, expected) in new[] { ("    <ImplicitUsings>enable</ImplicitUsings>\n", 0), ("", 1) })
+        {
+            using var repo = new SyntheticRepo();
+            repo.Write("lib/Lib.csproj", Sdk(properties: properties));
+            repo.Write("lib/A.cs", Source("Synthetic.Lib", "A"));
+            var baseId = repo.Commit("base");
+            repo.Write("lib/A.cs", Source("Synthetic.Lib", "A", "    public List<int> Items;\n"));
+            var headId = repo.Commit("head");
+
+            var run = Execute(repo, baseId, headId);
+
+            // List<> resolves only with the SDK's generated global usings; nothing but the real file is listed.
+            Assert.Equal(expected, Unresolved(run.HeadOutput, "lib/A.cs"));
+            Assert.Equal(["lib/A.cs"], CSharpFiles(run.Result.Head));
+            Assert.Equal("class Synthetic.Lib.A", Assert.Single(run.Result.Head.Types).Id);
+        }
+    }
+
+    [Fact]
+    public void A_using_item_in_the_project_file_reaches_the_compilation()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("lib/Lib.csproj", Sdk(items: "  <ItemGroup>\n    <Using Include=\"System.Collections.Generic\" />\n  </ItemGroup>\n"));
+        repo.Write("lib/A.cs", Source("Synthetic.Lib", "A"));
+        var baseId = repo.Commit("base");
+        repo.Write("lib/A.cs", Source("Synthetic.Lib", "A", "    public List<int> Items;\n"));
+        var headId = repo.Commit("head");
+
+        var run = Execute(repo, baseId, headId);
+
+        Assert.Equal(0, Unresolved(run.HeadOutput, "lib/A.cs"));
+    }
+
+    [Fact]
+    public void The_framework_symbols_reach_the_parse_so_the_conditional_member_follows_the_target()
+    {
+        const string Body = "#if NETFRAMEWORK\n    public int Legacy;\n#endif\n#if NET\n    public int Modern;\n#endif\n";
+        foreach (var (framework, member) in new[] { ("net48", "Legacy"), ("net10.0", "Modern") })
+        {
+            using var repo = new SyntheticRepo();
+            repo.Write("lib/Lib.csproj", Sdk(framework));
+            repo.Write("lib/A.cs", Source("Synthetic.Lib", "A"));
+            var baseId = repo.Commit("base");
+            repo.Write("lib/A.cs", Source("Synthetic.Lib", "A", Body));
+            var headId = repo.Commit("head");
+
+            var run = Execute(repo, baseId, headId);
+
+            // Only the member is asserted: the mode of a net48 project depends on which reference packs are cached.
+            Assert.Equal([member], Assert.Single(run.Result.Head.Types).Members.Select(m => m.Key));
+        }
+    }
+
+    [Theory]
+    [InlineData("9.0", LanguageVersion.CSharp9)]
+    [InlineData("12", LanguageVersion.CSharp12)]
+    [InlineData("latest", LanguageVersion.Latest)]
+    [InlineData("preview", LanguageVersion.Preview)]
+    [InlineData("not-a-version", LanguageVersion.Latest)]
+    [InlineData(null, LanguageVersion.Latest)]
+    public void The_language_version_property_becomes_the_parse_option_and_the_defines_travel_with_it(string? value, LanguageVersion expected)
+    {
+        var options = CSharpExtractor.ParseOptions(["DEBUG", "NET10_0"], value);
+
+        Assert.Equal(expected, options.SpecifiedLanguageVersion);
+        Assert.Equal(["DEBUG", "NET10_0"], options.PreprocessorSymbolNames);
+    }
+
+    [Theory]
+    [InlineData("enable", NullableContextOptions.Enable)]
+    [InlineData("Warnings", NullableContextOptions.Warnings)]
+    [InlineData("annotations", NullableContextOptions.Annotations)]
+    [InlineData("disable", NullableContextOptions.Disable)]
+    [InlineData("nonsense", NullableContextOptions.Disable)]
+    [InlineData(null, NullableContextOptions.Disable)]
+    public void The_nullable_property_becomes_the_compilation_option(string? value, NullableContextOptions expected) =>
+        Assert.Equal(expected, CSharpExtractor.NullableContext(value));
+
+    [Fact]
+    public void Nullable_annotations_do_not_change_the_unresolved_count()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("lib/Lib.csproj", Sdk(properties: "    <Nullable>enable</Nullable>\n"));
+        repo.Write("lib/A.cs", Source("Synthetic.Lib", "A"));
+        var baseId = repo.Commit("base");
+        repo.Write("lib/A.cs", Source("Synthetic.Lib", "A", "    public string? Name;\n"));
+        var headId = repo.Commit("head");
+
+        var run = Execute(repo, baseId, headId);
+
+        Assert.Equal(0, Unresolved(run.HeadOutput, "lib/A.cs"));
+    }
+
+    [Fact]
+    public void A_touched_project_with_no_compile_items_gives_no_files_and_no_types_and_no_error()
+    {
+        using var repo = new SyntheticRepo();
+        var off = "    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>\n";
+        repo.Write("lib/Lib.csproj", Sdk(properties: off));
+        repo.Write("lib/A.cs", Source("Synthetic.Lib", "A"));
+        var baseId = repo.Commit("base");
+        repo.Write("lib/Lib.csproj", Sdk(properties: off, items: "  <ItemGroup>\n    <None Include=\"notes.txt\" />\n  </ItemGroup>\n"));
+        var headId = repo.Commit("head");
+
+        var run = Execute(repo, baseId, headId);
+
+        Assert.DoesNotContain(run.Result.Head.Files, f => f.Language == Languages.CSharp);
+        Assert.Empty(run.Result.Head.Types);
+        Assert.Empty(run.Result.Base.Types);
+    }
+
+    [Fact]
+    public void An_empty_cs_file_gives_a_file_entry_and_no_types()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("lib/Lib.csproj", Sdk());
+        repo.Write("lib/A.cs", Source("Synthetic.Lib", "A"));
+        var baseId = repo.Commit("base");
+        repo.Write("lib/Empty.cs", "");
+        var headId = repo.Commit("head");
+
+        var run = Execute(repo, baseId, headId);
+
+        var empty = Assert.Single(run.Result.Head.Files, f => f.Path == "lib/Empty.cs");
+        Assert.Equal(0, empty.ErrorNodes);
+        Assert.All(run.Result.Head.Types, t => Assert.NotEqual("lib/Empty.cs", t.File));
     }
 }

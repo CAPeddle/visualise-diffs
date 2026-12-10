@@ -119,9 +119,11 @@ public sealed class CSharpExtractor : IExtractor
 
         // A project is touched when a changed file is in its compile items, or its project file or an imported props
         // file changed, on either side; both sides then extract all of it, so an unchanged type reads as unchanged (D-01).
+        var baseChanged = baseSide.Paths.ToHashSet(StringComparer.Ordinal);
+        var headChanged = headSide.Paths.ToHashSet(StringComparer.Ordinal);
         var touched = baseProjects.Projects.Keys.Concat(headProjects.Projects.Keys)
             .Distinct(StringComparer.Ordinal)
-            .Where(p => IsTouched(baseProjects, baseSide, changedInputs, p) || IsTouched(headProjects, headSide, changedInputs, p))
+            .Where(p => IsTouched(baseProjects, baseChanged, changedInputs, p) || IsTouched(headProjects, headChanged, changedInputs, p))
             .Order(StringComparer.Ordinal)
             .ToList();
 
@@ -304,7 +306,7 @@ public sealed class CSharpExtractor : IExtractor
         return DefaultExclusions.Classify(probe, TestsRuleOnly, []) is not null;
     }
 
-    static bool IsTouched(SideProjects side, ExtractionSide extraction, IReadOnlySet<string> changedInputs, string project)
+    static bool IsTouched(SideProjects side, IReadOnlySet<string> changedPaths, IReadOnlySet<string> changedInputs, string project)
     {
         if (!side.Projects.TryGetValue(project, out var result))
         {
@@ -316,8 +318,7 @@ public sealed class CSharpExtractor : IExtractor
             return true;
         }
 
-        var changed = extraction.Paths.ToHashSet(StringComparer.Ordinal);
-        return result.CompileItems.Any(changed.Contains);
+        return result.CompileItems.Any(changedPaths.Contains);
     }
 
     static (ExtractorOutput Output, HashSet<string> TestSkipped) ExtractSide(
@@ -338,13 +339,13 @@ public sealed class CSharpExtractor : IExtractor
         {
             var result = sideProjects.Projects[project];
             var mode = modes[project];
-            var options = ParseOptions(result.Defines);
+            var options = ParseOptions(result.Defines, result.LangVersion);
             var parsed = result.CompileItems.Select(path => Parse(side, path, options, firstOwner: owned.Add(path))).ToList();
 
             var projectTypes = new List<ExtractedType>();
             if (mode.Mode == Modes.Semantic)
             {
-                AddSemantic(side, parsed, referencesOf(mode), references, files, projectTypes);
+                AddSemantic(side, result, options, parsed, referencesOf(mode), references, files, projectTypes);
             }
             else
             {
@@ -371,8 +372,21 @@ public sealed class CSharpExtractor : IExtractor
         return (new ExtractorOutput(files, types, [], [], ExtractorName, []), testSkipped);
     }
 
-    static CSharpParseOptions ParseOptions(IReadOnlyList<string> defines) =>
-        new(LanguageVersion.Latest, DocumentationMode.None, SourceCodeKind.Regular, defines);
+    internal static CSharpParseOptions ParseOptions(IReadOnlyList<string> defines, string? langVersion = null) =>
+        new(
+            langVersion is not null && LanguageVersionFacts.TryParse(langVersion, out var version) ? version : LanguageVersion.Latest,
+            DocumentationMode.None,
+            SourceCodeKind.Regular,
+            defines);
+
+    /// <summary>The <c>Nullable</c> property as a compilation option; anything but the four values is the default, disabled.</summary>
+    internal static NullableContextOptions NullableContext(string? nullable) => nullable?.ToLowerInvariant() switch
+    {
+        "enable" => NullableContextOptions.Enable,
+        "warnings" => NullableContextOptions.Warnings,
+        "annotations" => NullableContextOptions.Annotations,
+        _ => NullableContextOptions.Disable,
+    };
 
     static ParsedFile Parse(ExtractionSide side, string path, CSharpParseOptions options, bool firstOwner)
     {
@@ -440,10 +454,13 @@ public sealed class CSharpExtractor : IExtractor
     /// The semantic branch: one metadata-only compilation of the project's parsed trees (no analyzers, generators or
     /// emit; every call that takes a token gets the side's hard one), then each walked type gets its bases' resolved
     /// ids and each file its unresolved-reference count. A file whose walk gave up stays out of the compilation, so
-    /// the project's mode does not change for it.
+    /// the project's mode does not change for it. The SDK's generated global usings (research Pitfall 7) are one
+    /// more tree in the compilation, parsed with the project's options and never walked or output.
     /// </summary>
     static void AddSemantic(
         ExtractionSide side,
+        CsprojResult project,
+        CSharpParseOptions options,
         IReadOnlyList<ParsedFile> parsed,
         IReadOnlyList<string> referencePaths,
         Dictionary<string, MetadataReference> references,
@@ -464,11 +481,19 @@ public sealed class CSharpExtractor : IExtractor
             metadata.Add(reference);
         }
 
+        var trees = parsed.Where(f => f.Walked is not null).Select(f => f.Tree).ToList();
+        if (project.GlobalUsings.Count > 0)
+        {
+            var usings = string.Concat(project.GlobalUsings.Select(u => $"global using {u};\n"));
+            trees.Add(CSharpSyntaxTree.ParseText(SourceText.From(usings), options, "vdiff-implicit-usings.cs", token));
+        }
+
         var compilation = CSharpCompilation.Create(
             "vdiff-project",
-            parsed.Where(f => f.Walked is not null).Select(f => f.Tree),
+            trees,
             metadata,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, concurrentBuild: false));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, concurrentBuild: false)
+                .WithNullableContextOptions(NullableContext(project.Nullable)));
         var modelledIds = parsed
             .Where(f => f.Emit)
             .SelectMany(f => f.Walked ?? [])
