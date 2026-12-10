@@ -21,12 +21,22 @@ public static class CSharpSyntaxModel
     /// <c>ResolvedId</c>). <paramref name="path"/> is the repository-relative path the model reports and
     /// <paramref name="offsets"/> the table built from the file's raw bytes that every span is cut through.
     /// </summary>
-    public static IReadOnlyList<ExtractedType> Walk(SyntaxTree tree, string path, Utf8Offsets offsets)
+    public static IReadOnlyList<ExtractedType> Walk(SyntaxTree tree, string path, Utf8Offsets offsets) =>
+        [.. WalkDeclarations(tree, path, offsets).Select(w => w.Type)];
+
+    /// <summary>
+    /// <see cref="Walk"/> with the declaration each type came from, so the semantic pass enriches exactly the
+    /// types the walker emitted and adds none of its own (research Pattern 3).
+    /// </summary>
+    internal static IReadOnlyList<WalkedType> WalkDeclarations(SyntaxTree tree, string path, Utf8Offsets offsets)
     {
         var walker = new Walker(path, offsets);
         walker.Visit(tree.GetRoot());
-        return walker.Types;
+        return walker.Walked;
     }
+
+    /// <summary>A type the walker emitted and the declaration it was read from.</summary>
+    internal sealed record WalkedType(ExtractedType Type, BaseTypeDeclarationSyntax Declaration);
 
     /// <summary>
     /// The project's walked types as the extractor outputs them. It returns its input unchanged in this plan;
@@ -66,7 +76,7 @@ public static class CSharpSyntaxModel
 
         readonly string _path;
         readonly Utf8Offsets _offsets;
-        readonly List<ExtractedType> _types = [];
+        readonly List<WalkedType> _walked = [];
 
         // The enclosing namespaces joined by '.', or the enclosing type's fqn inside a type.
         string _scope = "";
@@ -78,7 +88,7 @@ public static class CSharpSyntaxModel
             _offsets = offsets;
         }
 
-        public IReadOnlyList<ExtractedType> Types => _types;
+        public IReadOnlyList<WalkedType> Walked => _walked;
 
         // Nothing below a type or namespace member list is walked unless it is overridden here: bodies, initialisers
         // and attribute arguments hold no type declarations.
@@ -164,7 +174,7 @@ public static class CSharpSyntaxModel
                 }
             }
 
-            _types.Add(new ExtractedType(
+            var type = new ExtractedType(
                 Languages.CSharp,
                 kind,
                 name,
@@ -176,7 +186,8 @@ public static class CSharpSyntaxModel
                 [.. modifiers.Where(m => m != "partial" && !AccessKeywords.Contains(m)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 [.. bases.Select(written => new ExtractedBase(written, null))],
                 Span(node),
-                memberModels));
+                memberModels);
+            _walked.Add(new WalkedType(type, node));
 
             // Nested types: their scope is this type's fqn, arity marker included (README Identity, csharp).
             var outerScope = _scope;

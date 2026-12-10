@@ -55,13 +55,27 @@ public class CSharpFixtureModelTests
         Assert.Null(language.UnresolvedSymbols);
     }
 
+    static void AssertEveryFileIsSemanticCSharp(ModelFile model)
+    {
+        var files = model.Files.Where(f => f.Language == Languages.CSharp).ToList();
+        Assert.NotEmpty(files);
+        Assert.All(files, f =>
+        {
+            Assert.Equal(Modes.Semantic, f.Mode);
+            Assert.Null(f.FallbackReason);
+        });
+        var language = Assert.Single(model.Extraction.Languages, l => l.Language == Languages.CSharp);
+        Assert.Equal(Modes.Semantic, language.Mode);
+        Assert.Null(language.FallbackReason);
+    }
+
     [Fact]
-    public void The_csharp_fixture_models_hold_the_golden_ids_keys_and_signatures_and_label_every_file_syntax_only()
+    public void The_csharp_fixture_models_hold_the_golden_ids_keys_and_signatures_and_label_every_file_semantic()
     {
         WithModels("csharp", (baseModel, head) =>
         {
-            AssertEveryFileIsSyntaxOnlyCSharp(baseModel, CSharpExtractor.ReasonReferencePackUnavailable);
-            AssertEveryFileIsSyntaxOnlyCSharp(head, CSharpExtractor.ReasonReferencePackUnavailable);
+            AssertEveryFileIsSemanticCSharp(baseModel);
+            AssertEveryFileIsSemanticCSharp(head);
 
             // D-01: the project's unchanged Document.cs is extracted too, on both sides.
             Assert.Equal(
@@ -109,12 +123,12 @@ public class CSharpFixtureModelTests
             Assert.Equal("int RetryCount", retry.Signature);
             Assert.DoesNotContain(service.Members, m => m.Key.Contains("get", StringComparison.Ordinal));
 
-            // The base edge names the base as written and, without a semantic model, resolves no type.
+            // The base edge names the base as written and, from the semantic model, the full id of the type it resolves to.
             var edge = Assert.Single(head.Edges);
             Assert.Equal(EdgeKinds.Base, edge.Kind);
             Assert.Equal(new TypeRef(Languages.CSharp, "class Synthetic.Orders.Invoice"), edge.From);
             Assert.Equal("Document", edge.ToName);
-            Assert.Null(edge.To);
+            Assert.Equal(new TypeRef(Languages.CSharp, "class Synthetic.Orders.Document"), edge.To);
             Assert.Empty(baseModel.Edges);
 
             // Base side: the golden's removed member and the narrower access are on the base model.
@@ -131,6 +145,7 @@ public class CSharpFixtureModelTests
         {
             foreach (var model in new[] { baseModel, head })
             {
+                AssertEveryFileIsSemanticCSharp(model);
                 var dashboard = Assert.Single(model.Types, t => t.Id == "class Synthetic.App.Dashboard");
                 Assert.Equal(Languages.CSharp, dashboard.Language);
                 var refresh = Assert.Single(dashboard.Members);
@@ -153,7 +168,7 @@ public class CSharpFixtureModelTests
 
         using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
         var result = TracerPipeline.Run(
-            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [new CSharpExtractor()]);
+            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [new CSharpExtractor(ReferencePacks.FromEnvironment())]);
 
         foreach (var model in new[] { result.Base, result.Head })
         {
@@ -191,7 +206,7 @@ public class CSharpFixtureModelTests
 
         using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
         var result = TracerPipeline.Run(
-            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [new CSharpExtractor()]);
+            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [new CSharpExtractor(ReferencePacks.FromEnvironment())]);
 
         var file = Assert.Single(result.Head.Files);
         Assert.Equal(("tools/Loose.cs", Languages.CSharp, Modes.SyntaxOnly, CSharpExtractor.ReasonNoProject), (file.Path, file.Language, file.Mode, file.FallbackReason));
