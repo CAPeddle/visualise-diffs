@@ -53,6 +53,11 @@ public static class TracerPipeline
     /// The registered extractors in registration order. Each claims file extensions; a path goes to the first
     /// registered extractor that claims it, and the scope's extension set is the union of all of them.
     /// </param>
+    /// <param name="budgetSettings">
+    /// The soft and hard extraction limits (D-02); null reads <c>VDIFF_EXTRACT_SOFT_SECONDS</c> and
+    /// <c>VDIFF_EXTRACT_HARD_SECONDS</c> from the process environment. One budget starts before the first extractor
+    /// and both sides of every extractor share it.
+    /// </param>
     public static PipelineResult Run(
         GitObjectReader reader,
         TreeExporter exporter,
@@ -63,8 +68,12 @@ public static class TracerPipeline
         IReadOnlyList<string> cliBlank,
         IReadOnlyList<IExtractor> extractors,
         long maxSidecarInputBytes = MaxSidecarInputBytes,
-        int renameLimit = GitObjectReader.DefaultRenameLimit)
+        int renameLimit = GitObjectReader.DefaultRenameLimit,
+        BudgetSettings? budgetSettings = null)
     {
+        // The extraction limits (D-02) are read first, so an invalid operator setting fails the run before any git work.
+        var limits = budgetSettings ?? BudgetSettings.FromEnvironment();
+
         // Both trees first, so a missing object fails the run before any diff or extraction (D-10).
         var baseListing = exporter.List(baseId);
         var headListing = exporter.List(headId);
@@ -142,7 +151,8 @@ public static class TracerPipeline
         var unmodelled = MergeByPath([.. pathLevel, .. exclusions, .. budgetExcluded]);
 
         // Each side's paths go to the first registered extractor that claims their extension; every
-        // extractor sees both sides at once (Pitfall 12). The real run budget arrives with 04-12.
+        // extractor sees both sides at once (Pitfall 12) and shares the one run budget, started here.
+        using var budget = limits.Start();
         var baseAccepted = baseSelection.Accepted.Where(p => !excluded.Contains(p)).ToList();
         var headAccepted = headSelection.Accepted.Where(p => !excluded.Contains(p)).ToList();
         var baseParts = new List<ExtractorOutput>();
@@ -150,8 +160,8 @@ public static class TracerPipeline
         for (var i = 0; i < extractors.Count; i++)
         {
             var (baseOutput, headOutput) = extractors[i].Extract(
-                SideFor("base", baseExport, ClaimedBy(extractors, i, baseAccepted), config, scope),
-                SideFor("head", headExport, ClaimedBy(extractors, i, headAccepted), config, scope));
+                SideFor("base", baseExport, ClaimedBy(extractors, i, baseAccepted), config, scope, budget),
+                SideFor("head", headExport, ClaimedBy(extractors, i, headAccepted), config, scope, budget));
             baseParts.Add(baseOutput);
             headParts.Add(headOutput);
         }
@@ -396,8 +406,8 @@ public static class TracerPipeline
     }
 
     static ExtractionSide SideFor(
-        string side, ExportResult export, IReadOnlyList<string> paths, EffectiveConfig config, ScopeFilter scope) =>
-        new(side, export.Root, export, paths, config, scope, ExtractionBudget.None);
+        string side, ExportResult export, IReadOnlyList<string> paths, EffectiveConfig config, ScopeFilter scope, ExtractionBudget budget) =>
+        new(side, export.Root, export, paths, config, scope, budget);
 
     /// <summary>The paths the extractor at <paramref name="index"/> receives: those it claims that no earlier extractor claims.</summary>
     static List<string> ClaimedBy(IReadOnlyList<IExtractor> extractors, int index, IEnumerable<string> paths) =>

@@ -464,15 +464,40 @@ public static class CSharpSyntaxModel
                 null);
         }
 
+        /// <summary>
+        /// A field member per declarator. <c>FieldType</c> is the declared type as written with a trailing <c>?</c> and
+        /// the array rank specifiers removed (D-13), so <c>B?</c>, <c>B[]</c> and <c>B</c> all read <c>B</c>; the
+        /// signature keeps the type exactly as written. An auto-property is not a field and carries no field type.
+        /// </summary>
         IEnumerable<ExtractedMember> Fields(FieldDeclarationSyntax node, string ownerKind)
         {
             var type = Collapse(node.Declaration.Type);
+            var fieldType = Collapse(ElementType(node.Declaration.Type));
             var access = MemberAccess(node.Modifiers, ownerKind);
             var span = Span(node);
             foreach (var declarator in node.Declaration.Variables.Where(v => !v.Identifier.IsMissing))
             {
                 var name = declarator.Identifier.ValueText;
-                yield return new ExtractedMember(name, "field", access, name, type + " " + name, span, null, null);
+                yield return new ExtractedMember(name, "field", access, name, type + " " + name, span, fieldType, null);
+            }
+        }
+
+        /// <summary>The type inside any number of array and nullable annotations: <c>B?[,][]</c> gives <c>B</c>.</summary>
+        static TypeSyntax ElementType(TypeSyntax type)
+        {
+            while (true)
+            {
+                switch (type)
+                {
+                    case ArrayTypeSyntax array:
+                        type = array.ElementType;
+                        break;
+                    case NullableTypeSyntax nullable:
+                        type = nullable.ElementType;
+                        break;
+                    default:
+                        return type;
+                }
             }
         }
 
