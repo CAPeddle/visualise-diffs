@@ -153,6 +153,8 @@ public class CSharpSpanTests
             ["Submit(Order order)"] = "public bool Submit",
             ["Reset()"] = "public void Reset",
             ["Area()"] = "double Area",
+            ["Red"] = "Red",
+            ["Green"] = "Green",
         };
 
         Assert.Equal(expectedStarts.Count, types.Count);
@@ -167,7 +169,7 @@ public class CSharpSpanTests
             }
         }
 
-        Assert.Equal(7, types.Sum(t => t.Members.Count));
+        Assert.Equal(9, types.Sum(t => t.Members.Count));
         var outer = types.Single(t => t.Kind == "class");
         Assert.EndsWith("}", Slice(raw, outer.Span), StringComparison.Ordinal);
     }

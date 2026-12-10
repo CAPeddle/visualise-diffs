@@ -180,10 +180,10 @@ public class CSharpFixtureModelTests
     }
 
     [Fact]
-    public void A_declaration_without_a_name_and_an_explicit_interface_member_are_not_emitted()
+    public void A_declaration_without_a_name_is_not_emitted()
     {
         // The syntax errors are counted by the extractor; the walker never emits an empty id or key (schema minLength 1).
-        var source = "class { }\nclass A { int ; public void M() { } void IFoo.Bar() { } int IFoo.Size { get; } }\n";
+        var source = "class { }\nclass A { int ; public void M() { } }\n";
         var offsets = Utf8Offsets.Build(System.Text.Encoding.UTF8.GetBytes(source));
         var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
             Microsoft.CodeAnalysis.Text.SourceText.From(offsets.Text), path: "a.cs");

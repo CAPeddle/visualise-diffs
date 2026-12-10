@@ -11,11 +11,19 @@ namespace Vdiff.Core.Extraction.CSharp;
 /// The one place C# ids, keys, signatures, access and spans come from (research Pattern 3). It walks the syntax
 /// tree only, so a project that changes extraction mode between base and head cannot change any of them, and the
 /// accessor methods, backing fields and implicit members a symbol walk would return never appear (Pitfall 5).
-/// This plan covers class, struct, interface and enum declarations with method, constructor, field and property
-/// members; 04-09 adds the other declaration kinds.
+/// Every declaration shape it emits is spelled in the README Identity <c>csharp</c> section: class, struct, interface,
+/// enum, record and delegate types, and method, constructor, finalizer, field, property, indexer, event, operator,
+/// conversion and enumerator members.
 /// </summary>
 public static class CSharpSyntaxModel
 {
+    /// <summary>
+    /// The deepest nesting of namespaces and types the walker follows. Hostile input beyond it ends the file's walk
+    /// with an <see cref="InsufficientExecutionStackException"/>, as running out of stack does, so a deep file reads as
+    /// partial and never crashes the run (T-04-22). The count does not depend on the machine's stack size.
+    /// </summary>
+    public const int MaxNesting = 64;
+
     /// <summary>
     /// The types declared in <paramref name="tree"/>, nested types included, with every base as written (no
     /// <c>ResolvedId</c>). <paramref name="path"/> is the repository-relative path the model reports and
@@ -36,7 +44,11 @@ public static class CSharpSyntaxModel
     }
 
     /// <summary>A type the walker emitted and the declaration it was read from.</summary>
-    internal sealed record WalkedType(ExtractedType Type, BaseTypeDeclarationSyntax Declaration);
+    /// <remarks>
+    /// <c>Declaration</c> is null for a delegate, whose declaration is not a base-type declaration and which has no
+    /// base list for the semantic pass to resolve.
+    /// </remarks>
+    internal sealed record WalkedType(ExtractedType Type, BaseTypeDeclarationSyntax? Declaration);
 
     /// <summary>
     /// The project's walked types as the extractor outputs them: the parts of each partial type merged into one
@@ -175,6 +187,7 @@ public static class CSharpSyntaxModel
         // The enclosing namespaces joined by '.', or the enclosing type's fqn inside a type.
         string _scope = "";
         string? _enclosingKind;
+        int _depth;
 
         public Walker(string path, Utf8Offsets offsets)
         {
@@ -204,6 +217,11 @@ public static class CSharpSyntaxModel
 
         public override void VisitEnumDeclaration(EnumDeclarationSyntax node) => AddType(node, "enum", null, default);
 
+        // A `record` and a `record struct` are one syntax node type; the keyword after `record` tells them apart.
+        public override void VisitRecordDeclaration(RecordDeclarationSyntax node) => AddType(node, "record", node.TypeParameterList, node.Members);
+
+        public override void VisitDelegateDeclaration(DelegateDeclarationSyntax node) => AddDelegate(node);
+
         void VisitMembers(SyntaxList<MemberDeclarationSyntax> members)
         {
             foreach (var member in members)
@@ -212,15 +230,31 @@ public static class CSharpSyntaxModel
             }
         }
 
+        /// <summary>Counts one level of nesting; a file nested deeper than <see cref="MaxNesting"/> ends the walk (T-04-22).</summary>
+        void Descend()
+        {
+            // Hostile nesting must end this file's walk with an exception the extractor handles, never a stack overflow.
+            RuntimeHelpers.EnsureSufficientExecutionStack();
+            if (++_depth > MaxNesting)
+            {
+                throw new InsufficientExecutionStackException("Declarations are nested deeper than " + MaxNesting + " levels.");
+            }
+        }
+
         void InNamespace(BaseNamespaceDeclarationSyntax node)
         {
-            RuntimeHelpers.EnsureSufficientExecutionStack();
+            Descend();
             var outer = _scope;
             var name = string.Concat(node.Name.DescendantTokens().Select(t => t.Text));
             _scope = outer.Length == 0 ? name : outer + "." + name;
             VisitMembers(node.Members);
             _scope = outer;
+            _depth--;
         }
+
+        /// <summary>The access of a type declared with <paramref name="modifiers"/>: the declared one, else the language default.</summary>
+        string TypeAccess(IReadOnlyCollection<string> modifiers) =>
+            DeclaredAccess(modifiers) ?? (_enclosingKind is null ? "internal" : _enclosingKind == "interface" ? "public" : "private");
 
         void AddType(
             BaseTypeDeclarationSyntax node,
@@ -228,44 +262,38 @@ public static class CSharpSyntaxModel
             TypeParameterListSyntax? typeParameters,
             SyntaxList<MemberDeclarationSyntax> members)
         {
-            // Hostile nesting must end this file's walk with an exception the extractor handles, never a stack overflow.
-            RuntimeHelpers.EnsureSufficientExecutionStack();
+            Descend();
             if (node.Identifier.IsMissing)
             {
+                _depth--;
                 return;
             }
 
             var name = node.Identifier.ValueText + ArityMarker(typeParameters);
             var modifiers = node.Modifiers.Select(m => m.ValueText).ToList();
             var isPartial = modifiers.Contains("partial");
-            var nested = _enclosingKind is not null;
-            var access = DeclaredAccess(modifiers)
-                ?? (nested ? (_enclosingKind == "interface" ? "public" : "private") : "internal");
+            var access = TypeAccess(modifiers);
 
             var bases = kind == "enum" || node.BaseList is null
                 ? []
                 : node.BaseList.Types.Select(b => Collapse(b.Type)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
 
+            // A record struct is kind `record` with the modifier `struct`; the keyword is not a modifier token of the node.
+            var kept = modifiers.Where(m => m != "partial" && !AccessKeywords.Contains(m));
+            if (node is RecordDeclarationSyntax record && record.ClassOrStructKeyword.IsKind(SyntaxKind.StructKeyword))
+            {
+                kept = kept.Append("struct");
+            }
+
             var memberModels = new List<ExtractedMember>();
             foreach (var member in members)
             {
-                // A declaration with no name is a syntax error the file's error count already carries; it has no
-                // identity to model. An explicit interface implementation is a shape the README does not list yet (04-09).
-                switch (member)
-                {
-                    case MethodDeclarationSyntax { ExplicitInterfaceSpecifier: null, Identifier.IsMissing: false } method:
-                        memberModels.Add(Method(method, kind));
-                        break;
-                    case ConstructorDeclarationSyntax { Identifier.IsMissing: false } constructor:
-                        memberModels.Add(Constructor(constructor, kind));
-                        break;
-                    case FieldDeclarationSyntax field:
-                        memberModels.AddRange(Fields(field, kind));
-                        break;
-                    case PropertyDeclarationSyntax { ExplicitInterfaceSpecifier: null, Identifier.IsMissing: false } property:
-                        memberModels.Add(Property(property, kind));
-                        break;
-                }
+                memberModels.AddRange(Members(member, kind));
+            }
+
+            if (node is EnumDeclarationSyntax enumeration)
+            {
+                memberModels.AddRange(Enumerators(enumeration));
             }
 
             var type = new ExtractedType(
@@ -277,7 +305,7 @@ public static class CSharpSyntaxModel
                 isPartial,
                 _path,
                 isPartial ? [_path] : null,
-                [.. modifiers.Where(m => m != "partial" && !AccessKeywords.Contains(m)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                [.. kept.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 [.. bases.Select(written => new ExtractedBase(written, null))],
                 Span(node),
                 memberModels);
@@ -291,17 +319,115 @@ public static class CSharpSyntaxModel
             VisitMembers(members);
             _scope = outerScope;
             _enclosingKind = outerKind;
+            _depth--;
         }
+
+        /// <summary>
+        /// A delegate is a type of kind <c>delegate</c> with one member of kind <c>method</c> named for it, whose
+        /// signature is the declaration (README Identity, csharp): the type has no signature field, and without the
+        /// member a change to the delegate's parameters or return type would leave no trace in the model.
+        /// </summary>
+        void AddDelegate(DelegateDeclarationSyntax node)
+        {
+            if (node.Identifier.IsMissing)
+            {
+                return;
+            }
+
+            var name = node.Identifier.ValueText + ArityMarker(node.TypeParameterList);
+            var modifiers = node.Modifiers.Select(m => m.ValueText).ToList();
+            var access = TypeAccess(modifiers);
+            var parameters = Collapse(node.ParameterList);
+            var typeParameters = node.TypeParameterList is null ? "" : Collapse(node.TypeParameterList);
+            var invoke = new ExtractedMember(
+                node.Identifier.ValueText,
+                "method",
+                access,
+                name + parameters,
+                Collapse(node.ReturnType) + " " + node.Identifier.ValueText + typeParameters + parameters,
+                Span(node),
+                null,
+                null);
+
+            var type = new ExtractedType(
+                Languages.CSharp,
+                "delegate",
+                name,
+                _scope,
+                access,
+                false,
+                _path,
+                null,
+                [.. modifiers.Where(m => !AccessKeywords.Contains(m)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                [],
+                Span(node),
+                [invoke]);
+            _walked.Add(new WalkedType(type, null));
+        }
+
+        /// <summary>
+        /// The members one declaration contributes. A declaration with no name is a syntax error the file's error count
+        /// already carries and has no identity to model, so it gives none. Accessors, backing fields and the members a
+        /// compiler adds to a record or a class never appear, because only declarations are read (Pitfall 5).
+        /// </summary>
+        IEnumerable<ExtractedMember> Members(MemberDeclarationSyntax member, string ownerKind)
+        {
+            switch (member)
+            {
+                case MethodDeclarationSyntax { Identifier.IsMissing: false } method:
+                    yield return Method(method, ownerKind);
+                    break;
+                case ConstructorDeclarationSyntax { Identifier.IsMissing: false } constructor:
+                    yield return Constructor(constructor, ownerKind);
+                    break;
+                case DestructorDeclarationSyntax { Identifier.IsMissing: false } finalizer:
+                    yield return Finalizer(finalizer, ownerKind);
+                    break;
+                case FieldDeclarationSyntax field:
+                    foreach (var model in Fields(field, ownerKind))
+                    {
+                        yield return model;
+                    }
+
+                    break;
+                case PropertyDeclarationSyntax { Identifier.IsMissing: false } property:
+                    yield return Property(property, ownerKind);
+                    break;
+                case IndexerDeclarationSyntax indexer:
+                    yield return Indexer(indexer, ownerKind);
+                    break;
+                case EventFieldDeclarationSyntax eventField:
+                    foreach (var model in EventFields(eventField, ownerKind))
+                    {
+                        yield return model;
+                    }
+
+                    break;
+                case EventDeclarationSyntax { Identifier.IsMissing: false } eventDeclaration:
+                    yield return Event(eventDeclaration, ownerKind);
+                    break;
+                case OperatorDeclarationSyntax { OperatorToken.IsMissing: false } operatorDeclaration:
+                    yield return Operator(operatorDeclaration, ownerKind);
+                    break;
+                case ConversionOperatorDeclarationSyntax { Type.IsMissing: false } conversion:
+                    yield return Conversion(conversion, ownerKind);
+                    break;
+            }
+        }
+
+        /// <summary>The interface a member implements explicitly, as written, with its dot (<c>IFoo.</c>); empty otherwise.</summary>
+        static string ExplicitPrefix(ExplicitInterfaceSpecifierSyntax? specifier) =>
+            specifier is null ? "" : Collapse(specifier.Name) + ".";
 
         ExtractedMember Method(MethodDeclarationSyntax node, string ownerKind)
         {
-            var written = node.Identifier.ValueText;
+            var written = ExplicitPrefix(node.ExplicitInterfaceSpecifier) + node.Identifier.ValueText;
             var parameters = Collapse(node.ParameterList);
             var typeParameters = node.TypeParameterList is null ? "" : Collapse(node.TypeParameterList);
             return new ExtractedMember(
-                node.Identifier.ValueText,
+                written,
                 "method",
-                MemberAccess(node.Modifiers, ownerKind),
+                MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
                 written + ArityMarker(node.TypeParameterList) + parameters,
                 Collapse(node.ReturnType) + " " + written + typeParameters + parameters,
                 Span(node),
@@ -323,6 +449,21 @@ public static class CSharpSyntaxModel
                 null);
         }
 
+        ExtractedMember Finalizer(DestructorDeclarationSyntax node, string ownerKind)
+        {
+            var written = "~" + node.Identifier.ValueText;
+            var parameters = Collapse(node.ParameterList);
+            return new ExtractedMember(
+                written,
+                "method",
+                MemberAccess(node.Modifiers, ownerKind),
+                written + parameters,
+                written + parameters,
+                Span(node),
+                null,
+                null);
+        }
+
         IEnumerable<ExtractedMember> Fields(FieldDeclarationSyntax node, string ownerKind)
         {
             var type = Collapse(node.Declaration.Type);
@@ -337,16 +478,105 @@ public static class CSharpSyntaxModel
 
         ExtractedMember Property(PropertyDeclarationSyntax node, string ownerKind)
         {
-            var written = node.Identifier.ValueText;
+            var written = ExplicitPrefix(node.ExplicitInterfaceSpecifier) + node.Identifier.ValueText;
             return new ExtractedMember(
                 written,
                 "property",
-                MemberAccess(node.Modifiers, ownerKind),
+                MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
                 written,
                 Collapse(node.Type) + " " + written,
                 Span(node),
                 null,
                 null);
+        }
+
+        /// <summary>An indexer is a <c>property</c> named <c>this</c>, keyed by its parameter types only (<c>this[int, string]</c>).</summary>
+        ExtractedMember Indexer(IndexerDeclarationSyntax node, string ownerKind)
+        {
+            var written = ExplicitPrefix(node.ExplicitInterfaceSpecifier) + "this";
+            var types = string.Join(
+                ", ",
+                node.ParameterList.Parameters.Select(p => string.Join(' ', p.Modifiers.Select(m => m.Text).Append(p.Type is null ? "" : Collapse(p.Type)))));
+            return new ExtractedMember(
+                written,
+                "property",
+                MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                written + "[" + types + "]",
+                Collapse(node.Type) + " " + written + Collapse(node.ParameterList),
+                Span(node),
+                null,
+                null);
+        }
+
+        IEnumerable<ExtractedMember> EventFields(EventFieldDeclarationSyntax node, string ownerKind)
+        {
+            var type = Collapse(node.Declaration.Type);
+            var access = MemberAccess(node.Modifiers, ownerKind);
+            var span = Span(node);
+            foreach (var declarator in node.Declaration.Variables.Where(v => !v.Identifier.IsMissing))
+            {
+                var name = declarator.Identifier.ValueText;
+                yield return new ExtractedMember(name, "event", access, name, "event " + type + " " + name, span, null, null);
+            }
+        }
+
+        ExtractedMember Event(EventDeclarationSyntax node, string ownerKind)
+        {
+            var written = ExplicitPrefix(node.ExplicitInterfaceSpecifier) + node.Identifier.ValueText;
+            return new ExtractedMember(
+                written,
+                "event",
+                MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                written,
+                "event " + Collapse(node.Type) + " " + written,
+                Span(node),
+                null,
+                null);
+        }
+
+        /// <summary>An operator is a <c>method</c> named <c>operator +</c> (or <c>operator checked +</c>), as for C++.</summary>
+        ExtractedMember Operator(OperatorDeclarationSyntax node, string ownerKind)
+        {
+            var written = ExplicitPrefix(node.ExplicitInterfaceSpecifier)
+                + "operator " + (node.CheckedKeyword.IsKind(SyntaxKind.CheckedKeyword) ? "checked " : "") + node.OperatorToken.Text;
+            var parameters = Collapse(node.ParameterList);
+            return new ExtractedMember(
+                written,
+                "method",
+                MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                written + parameters,
+                Collapse(node.ReturnType) + " " + written + parameters,
+                Span(node),
+                null,
+                null);
+        }
+
+        /// <summary>A conversion is a <c>method</c> named for its target type (<c>operator int</c>); its signature starts with <c>implicit</c> or <c>explicit</c>.</summary>
+        ExtractedMember Conversion(ConversionOperatorDeclarationSyntax node, string ownerKind)
+        {
+            var written = ExplicitPrefix(node.ExplicitInterfaceSpecifier)
+                + "operator " + (node.CheckedKeyword.IsKind(SyntaxKind.CheckedKeyword) ? "checked " : "") + Collapse(node.Type);
+            var parameters = Collapse(node.ParameterList);
+            return new ExtractedMember(
+                written,
+                "method",
+                MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                written + parameters,
+                node.ImplicitOrExplicitKeyword.Text + " " + written + parameters,
+                Span(node),
+                null,
+                null);
+        }
+
+        /// <summary>An enum's members are <c>enumerator</c>s with access <c>none</c>, as for C++; the signature keeps the value as written.</summary>
+        IEnumerable<ExtractedMember> Enumerators(EnumDeclarationSyntax node)
+        {
+            foreach (var member in node.Members.Where(m => !m.Identifier.IsMissing))
+            {
+                var name = member.Identifier.ValueText;
+                var signature = member.EqualsValue is null ? name : name + " " + Collapse(member.EqualsValue);
+                yield return new ExtractedMember(name, "enumerator", "none", name, signature, Span(member), null, null);
+            }
         }
 
         SourceSpan Span(SyntaxNode node)
@@ -378,8 +608,13 @@ public static class CSharpSyntaxModel
             };
         }
 
-        /// <summary>The declared access, else the default of the enclosing type: <c>public</c> in an interface, <c>private</c> otherwise.</summary>
-        static string MemberAccess(SyntaxTokenList modifiers, string ownerKind) =>
-            DeclaredAccess([.. modifiers.Select(m => m.ValueText)]) ?? (ownerKind == "interface" ? "public" : "private");
+        /// <summary>
+        /// The declared access, else the default of the enclosing type: <c>public</c> in an interface, <c>private</c>
+        /// otherwise. An explicit interface implementation has no declared access and is <c>private</c> wherever it is.
+        /// </summary>
+        static string MemberAccess(SyntaxTokenList modifiers, string ownerKind, ExplicitInterfaceSpecifierSyntax? implemented = null) =>
+            implemented is not null
+                ? "private"
+                : DeclaredAccess([.. modifiers.Select(m => m.ValueText)]) ?? (ownerKind == "interface" ? "public" : "private");
     }
 }

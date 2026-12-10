@@ -32,7 +32,8 @@ static class CSharpSemantics
         foreach (var (type, declaration) in walked.Select(w => (w.Type, w.Declaration)))
         {
             token.ThrowIfCancellationRequested();
-            if (declaration.BaseList is null || type.Bases.Count == 0)
+            // A delegate has no declaration to read (null) and no bases.
+            if (declaration?.BaseList is null || type.Bases.Count == 0)
             {
                 resolved.Add(type);
                 continue;
