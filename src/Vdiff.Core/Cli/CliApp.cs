@@ -115,6 +115,9 @@ public static class CliApp
             var getEnvironmentVariable = hooks?.GetEnvironmentVariable ?? Environment.GetEnvironmentVariable;
             var protectedDirectories = ParseProtectedDirectories(getEnvironmentVariable);
 
+            // The extraction limits (D-02) are read here too: an invalid one exits 1 before any git work, creating nothing.
+            var budgetSettings = BudgetSettings.FromEnvironment(getEnvironmentVariable);
+
             // D-13: PR mode is entered by --pr alone; its variables are validated before any git call, so a
             // later step can put its own skips between this validation and the history work.
             var pr = options.Pr ? PrContext.FromEnvironment(getEnvironmentVariable) : null;
@@ -200,7 +203,8 @@ public static class CliApp
             var result = TracerPipeline.Run(
                 reader, new TreeExporter(repoPath), baseId, headId, workspace.Roots,
                 options.Include, options.Blank, extractors,
-                renameLimit: hooks?.RenameLimit ?? GitObjectReader.DefaultRenameLimit);
+                renameLimit: hooks?.RenameLimit ?? GitObjectReader.DefaultRenameLimit,
+                budgetSettings: budgetSettings);
 
             // D-12: the merge bases besides the one used are recorded in PR mode (null leaves the file as it was;
             // offline mode never sets it). Replaced before the report is rendered, so both carry the same meta.

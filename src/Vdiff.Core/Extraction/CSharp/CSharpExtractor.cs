@@ -26,7 +26,11 @@ namespace Vdiff.Core.Extraction.CSharp;
 /// count and changes no id, key or signature, which still come from the syntax walker. A semantic project is
 /// compiled on both sides before it is output: if either side has no core library, or its unresolved references
 /// exceed <c>csharp.max_unresolved_share</c> of all its declaration-level references, both sides are output
-/// <c>syntax-only</c> with the reason and keep their counts (D-08, R-07).
+/// <c>syntax-only</c> with the reason and keep their counts (D-08, R-07). The run's time budget (D-02) is checked
+/// before each project: once the soft limit has passed, or when the hard limit cancels the project in progress, the
+/// project is output from its changed files only, <c>syntax-only</c> with <c>time-budget</c> on both sides, never
+/// labelled stronger than what completed (R-09); the project files are read whatever the budget, because the caps of
+/// the evaluator bound that work.
 /// </summary>
 public sealed class CSharpExtractor : IExtractor
 {
@@ -150,9 +154,13 @@ public sealed class CSharpExtractor : IExtractor
         // (the threshold, Pitfall 12), so nothing of a project reaches a side's output before both are known.
         var baseState = new SideState(baseSide, baseProjects);
         var headState = new SideState(headSide, headProjects);
+        var degraded = 0;
         foreach (var project in touched)
         {
-            ExtractProject(modes[project], baseState, headState, project, references);
+            if (ExtractProject(modes[project], baseState, headState, project, references))
+            {
+                degraded++;
+            }
         }
 
         var (baseOutput, baseSkipped) = FinishSide(baseState);
@@ -171,8 +179,19 @@ public sealed class CSharpExtractor : IExtractor
             notes.Add(string.Create(CultureInfo.InvariantCulture, $"vdiff: {skipped} changed C# file(s) in test projects skipped (tests rule)\n"));
         }
 
+        if (degraded > 0)
+        {
+            notes.Add(TimeBudgetNote(degraded));
+        }
+
         return (baseOutput with { Notes = notes }, headOutput with { Notes = notes });
     }
+
+    /// <summary>The run note for projects the extraction budget (D-02) cut down to their changed files; a count, never a path.</summary>
+    public static string TimeBudgetNote(int projects) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"vdiff: extraction reached its time budget; {projects} C# project(s) were extracted syntax-only from their changed files\n");
 
     static readonly string ProjectCapNote =
         $"vdiff: only the first {CsprojEvaluator.MaxProjects.ToString(CultureInfo.InvariantCulture)} C# project files of a tree were read\n";
@@ -193,7 +212,6 @@ public sealed class CSharpExtractor : IExtractor
             .Distinct(StringComparer.Ordinal);
         foreach (var path in candidates)
         {
-            baseSide.Budget.Hard.ThrowIfCancellationRequested();
             var inBase = baseSide.Export.Written.TryGetValue(path, out var baseSize);
             var inHead = headSide.Export.Written.TryGetValue(path, out var headSize);
             if (inBase != inHead || (inBase && (baseSize != headSize || !SameBytes(baseSide.TreeRoot, headSide.TreeRoot, path))))
@@ -294,7 +312,6 @@ public sealed class CSharpExtractor : IExtractor
         var testItems = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in candidates.Take(CsprojEvaluator.MaxProjects))
         {
-            side.Budget.Hard.ThrowIfCancellationRequested();
             var result = CsprojEvaluator.Evaluate(side.TreeRoot, path, index);
             if (IsTestProject(side, path))
             {
@@ -377,8 +394,12 @@ public sealed class CSharpExtractor : IExtractor
     /// analysed on each side it is on; if either side has no core library or an unresolved share over
     /// <c>csharp.max_unresolved_share</c>, both sides are output <c>syntax-only</c> from the walker's own types, so
     /// no <c>to</c> or association edge appears on one side only, and each file keeps its unresolved count.
+    /// Nothing reaches either side's output until the whole project is done, so a project the budget interrupts
+    /// leaves no half of itself behind (D-02, R-09). When the soft budget has passed before the project starts, or
+    /// the hard one cancels its work, it is output from its changed files only, <c>syntax-only</c> with
+    /// <see cref="ReasonTimeBudget"/> on both sides, and the method returns true.
     /// </summary>
-    void ExtractProject(
+    bool ExtractProject(
         ProjectMode mode,
         SideState baseState,
         SideState headState,
@@ -388,15 +409,44 @@ public sealed class CSharpExtractor : IExtractor
         var baseResult = baseState.Projects.Projects.GetValueOrDefault(project);
         var headResult = headState.Projects.Projects.GetValueOrDefault(project);
 
+        // Both budgets are asked, so a budget that counts its questions sees one per side.
+        var softExpired = baseState.Side.Budget.SoftExpired() | headState.Side.Budget.SoftExpired();
+        if (!softExpired)
+        {
+            try
+            {
+                ExtractWhole(mode, baseState, headState, baseResult, headResult, references);
+                return false;
+            }
+            catch (OperationCanceledException) when (baseState.Side.Budget.Hard.IsCancellationRequested || headState.Side.Budget.Hard.IsCancellationRequested)
+            {
+                // The hard budget cancelled the project in progress; whatever it had done is dropped.
+            }
+        }
+
+        AddDegradedProject(baseState, baseResult);
+        AddDegradedProject(headState, headResult);
+        return true;
+    }
+
+    void ExtractWhole(
+        ProjectMode mode,
+        SideState baseState,
+        SideState headState,
+        CsprojResult? baseResult,
+        CsprojResult? headResult,
+        Dictionary<string, MetadataReference> references)
+    {
+        var baseParsed = baseResult is null ? [] : ParseProject(baseState, baseResult);
+        var headParsed = headResult is null ? [] : ParseProject(headState, headResult);
+
         if (mode.Mode != Modes.Semantic)
         {
-            AddSyntaxOnlyProject(baseState, baseResult, mode);
-            AddSyntaxOnlyProject(headState, headResult, mode);
+            AddSyntaxOnlyProject(baseState, baseResult, baseParsed, mode);
+            AddSyntaxOnlyProject(headState, headResult, headParsed, mode);
             return;
         }
 
-        var baseParsed = baseResult is null ? [] : ParseProject(baseState, baseResult);
-        var headParsed = headResult is null ? [] : ParseProject(headState, headResult);
         var baseAnalysis = baseResult is null ? null : Analyse(baseState.Side, baseResult, baseParsed, mode.BaseReferences, references);
         var headAnalysis = headResult is null ? null : Analyse(headState.Side, headResult, headParsed, mode.HeadReferences, references);
 
@@ -431,8 +481,8 @@ public sealed class CSharpExtractor : IExtractor
         return [.. project.CompileItems.Select(path => Parse(state.Side, path, options, firstOwner: !state.Owned.Contains(path)))];
     }
 
-    /// <summary>A project that is syntax-only from the start: every compile item is parsed, the emitted ones are output under the mode's reason.</summary>
-    static void AddSyntaxOnlyProject(SideState state, CsprojResult? project, ProjectMode mode)
+    /// <summary>A project that is syntax-only from the start: the emitted files of its parsed compile items are output under the mode's reason.</summary>
+    static void AddSyntaxOnlyProject(SideState state, CsprojResult? project, IReadOnlyList<ParsedFile> parsed, ProjectMode mode)
     {
         if (project is null)
         {
@@ -440,7 +490,7 @@ public sealed class CSharpExtractor : IExtractor
         }
 
         var projectTypes = new List<ExtractedType>();
-        AddSyntaxOnly([.. ParseProject(state, project).Where(f => f.Emit)], mode, null, state.Files, projectTypes);
+        AddSyntaxOnly([.. parsed.Where(f => f.Emit)], mode, null, state.Files, projectTypes);
         state.Types.AddRange(CSharpSyntaxModel.Finish(projectTypes));
         state.Owned.UnionWith(project.CompileItems);
     }
@@ -479,12 +529,41 @@ public sealed class CSharpExtractor : IExtractor
     }
 
     /// <summary>
+    /// A project cut down by the budget (D-02): only its changed files are parsed and output, <c>syntax-only</c> with
+    /// <see cref="ReasonTimeBudget"/>, whatever mode it would have had. The parse is not bound to the budget's hard
+    /// token, which is already cancelled when this runs after an interruption, because it is bounded by the changed
+    /// files alone. No unresolved count is reported: no semantic work finished.
+    /// </summary>
+    static void AddDegradedProject(SideState state, CsprojResult? project)
+    {
+        if (project is null)
+        {
+            return;
+        }
+
+        var side = state.Side with { Budget = ExtractionBudget.None };
+        var options = ParseOptions(project.Defines, project.LangVersion);
+        var changed = state.Side.Paths.ToHashSet(StringComparer.Ordinal);
+        var parsed = project.CompileItems
+            .Where(changed.Contains)
+            .Select(path => Parse(side, path, options, firstOwner: !state.Owned.Contains(path)))
+            .Where(f => f.Emit)
+            .ToList();
+
+        var projectTypes = new List<ExtractedType>();
+        AddSyntaxOnly(parsed, ProjectMode.SyntaxOnly(ReasonTimeBudget), null, state.Files, projectTypes);
+        state.Types.AddRange(CSharpSyntaxModel.Finish(projectTypes));
+        state.Owned.UnionWith(project.CompileItems);
+    }
+
+    /// <summary>
     /// A changed file no touched project holds is still extracted, alone, and labelled: it is never dropped
     /// silently. One that a skipped test project holds is the tests rule's, so it is counted, not extracted.
     /// </summary>
     static (ExtractorOutput Output, HashSet<string> TestSkipped) FinishSide(SideState state)
     {
-        var side = state.Side;
+        // Not bound to the hard token: these files are changed ones only, and a run over its budget still lists them.
+        var side = state.Side with { Budget = ExtractionBudget.None };
         var unowned = side.Paths.Where(p => !state.Owned.Contains(p)).ToList();
         var testSkipped = unowned.Where(state.Projects.TestItems.Contains).ToHashSet(StringComparer.Ordinal);
         var noProject = new List<ExtractedType>();
