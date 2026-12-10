@@ -672,7 +672,8 @@ public sealed class CSharpExtractor : IExtractor
     /// <summary>
     /// The semantic branch: one metadata-only compilation of the project's parsed trees (no analyzers, generators or
     /// emit; every call that takes a token gets the side's hard one), then each walked type gets its bases' resolved
-    /// ids and its fields' type ids, and each file its unresolved-reference count. A file whose walk gave up stays out
+    /// ids and each field its <c>FieldTypeResolvedId</c> (the association rule, D-13, in semantic mode only), and each
+    /// file its unresolved-reference count. A file whose walk gave up stays out
     /// of the compilation, so the project's mode does not change for it. The SDK's generated global usings (research
     /// Pitfall 7) are one more tree in the compilation, parsed with the project's options and never walked or output.
     /// Nothing is output here: the caller decides the project's mode from both sides first.

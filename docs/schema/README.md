@@ -96,6 +96,25 @@ presented as complete.
   languages; entries are ordered by path, then language.
 - Every reason code (`fallback_reason`, and an `unmodelled` entry's `reason`) matches
   `^[a-z][a-z0-9-]*$`.
+- A C# project is `semantic` or `syntax-only` as a whole, decided once from both sides, so base and head
+  never disagree and no `to` or association edge appears on one side only. A project that would be
+  `semantic` falls back to `syntax-only` on both sides, with a reason, when either side:
+  - has no assembly that defines `System.Object` (`core-library-missing`), or
+  - has more unresolved declaration-level type references than `csharp.max_unresolved_share` (default
+    0.25) allows (`unresolved-over-threshold`). The test is `unresolved > threshold x total`, in decimal
+    arithmetic with no division and no rounding, so a share exactly at the threshold stays `semantic`
+    (also for 0.1, 0.3 and 0.7), a project with no such reference (total 0) stays `semantic`, a threshold of
+    0 falls back on any unresolved reference and a threshold of 1 never falls back. The references are those
+    of the files the model lists for the project: base list entries, field, property, event and indexer
+    types, method, operator and delegate return types, and parameter types; bodies are not read.
+- A project the extraction budget cut down is `syntax-only` with `time-budget` on both sides (D-02): once
+  the soft budget (default 3 minutes, `VDIFF_EXTRACT_SOFT_SECONDS`) has passed, a project not yet started,
+  and when the hard budget (default 10 minutes, `VDIFF_EXTRACT_HARD_SECONDS`) cancels the project in
+  progress, that project too, is extracted from its changed files only. A label is never stronger than
+  what completed (R-09), and the run still publishes.
+- A project that falls back for `unresolved-over-threshold` or `core-library-missing` keeps reporting
+  `unresolved_symbols` for each file. A project that falls back for `time-budget`, `unsupported-*`,
+  `reference-pack-unavailable` or `no-project` reports none, because no semantic count was made.
 
 ## Edge resolution
 
@@ -127,6 +146,13 @@ edge.
   `::`-suffix, among types of the same language). `csharp` takes the semantic extractor's resolved
   type id and uses it only when it is a modelled `csharp` type; the syntactic rule is never applied
   to C#.
+- For `csharp`, only a field declaration (`B b;`) is a field; an auto-property (`public B Prop { get; set; }`)
+  is not, and gives no edge. The edge exists in `semantic` mode only: a `syntax-only` C# project has
+  the same member keys and no association edge. The field's type is unwrapped first: arrays of any rank
+  and nesting use their element type, and `Nullable<T>` (`S?`) its type argument (a nullable reference
+  type is the type itself), so `B`, `B?`, `B[]` and `B?[,][]` all give `to_name` `B`. A constructed generic
+  (`List<B>`, `Box<B>`) is not followed, whatever `B` is; nor is an unresolved type, a pointer or a type
+  parameter.
 
 ## Type access and partial types
 

@@ -18,9 +18,11 @@ static class CSharpSemantics
         type.Kind + " " + (type.Scope.Length == 0 ? type.Name : type.Scope + "." + type.Name);
 
     /// <summary>
-    /// The walker's types with each base's <c>ResolvedId</c> set, from <paramref name="model"/>. A base resolves only
-    /// to a type that is in <paramref name="modelledIds"/>, the ids the walker emitted for this project, so a
-    /// framework type or an error type gives no <c>to</c> and every <c>to</c> names a type of the model.
+    /// The walker's types with each base's <c>ResolvedId</c> and each field's <c>FieldTypeResolvedId</c> set, from
+    /// <paramref name="model"/>. A base resolves only to a type that is in <paramref name="modelledIds"/>, the ids the
+    /// walker emitted for this project, so a framework type or an error type gives no <c>to</c> and every <c>to</c>
+    /// names a type of the model. A field's id is not narrowed to this project (<c>ModelBuilder</c> keeps only an id of
+    /// a modelled <c>csharp</c> type, D-13); see <see cref="FieldTypeId"/> for what it names.
     /// </summary>
     internal static IReadOnlyList<ExtractedType> Resolve(
         SemanticModel model,
@@ -32,31 +34,78 @@ static class CSharpSemantics
         foreach (var (type, declaration) in walked.Select(w => (w.Type, w.Declaration)))
         {
             token.ThrowIfCancellationRequested();
-            // A delegate has no declaration to read (null) and no bases.
-            if (declaration?.BaseList is null || type.Bases.Count == 0)
+
+            // A delegate has no declaration to read (null), no bases and no fields.
+            if (declaration is null)
             {
                 resolved.Add(type);
                 continue;
             }
 
-            var byWritten = new Dictionary<string, string?>(StringComparer.Ordinal);
-            foreach (var syntax in declaration.BaseList.Types)
+            var members = type.Members;
+            if (declaration is TypeDeclarationSyntax typeDeclaration && type.Members.Any(m => m.Kind == "field"))
             {
-                var written = Collapse(syntax.Type);
-                if (!byWritten.ContainsKey(written))
+                var fieldIds = new Dictionary<string, string?>(StringComparer.Ordinal);
+                foreach (var field in typeDeclaration.Members.OfType<FieldDeclarationSyntax>())
                 {
-                    var id = IdOf(model.GetTypeInfo(syntax.Type, token).Type);
-                    byWritten[written] = id is not null && modelledIds.Contains(id) ? id : null;
+                    var id = FieldTypeId(model.GetTypeInfo(field.Declaration.Type, token).Type);
+                    foreach (var declarator in field.Declaration.Variables)
+                    {
+                        fieldIds.TryAdd(declarator.Identifier.ValueText, id);
+                    }
                 }
+
+                members = [.. members.Select(m => m.Kind == "field" && fieldIds.TryGetValue(m.Name, out var id) ? m with { FieldTypeResolvedId = id } : m)];
             }
 
-            resolved.Add(type with
+            var bases = type.Bases;
+            if (declaration.BaseList is not null && type.Bases.Count > 0)
             {
-                Bases = [.. type.Bases.Select(b => b with { ResolvedId = byWritten.GetValueOrDefault(b.Written) })],
-            });
+                var byWritten = new Dictionary<string, string?>(StringComparer.Ordinal);
+                foreach (var syntax in declaration.BaseList.Types)
+                {
+                    var written = Collapse(syntax.Type);
+                    if (!byWritten.ContainsKey(written))
+                    {
+                        var id = IdOf(model.GetTypeInfo(syntax.Type, token).Type);
+                        byWritten[written] = id is not null && modelledIds.Contains(id) ? id : null;
+                    }
+                }
+
+                bases = [.. bases.Select(b => b with { ResolvedId = byWritten.GetValueOrDefault(b.Written) })];
+            }
+
+            resolved.Add(type with { Bases = bases, Members = members });
         }
 
         return resolved;
+    }
+
+    /// <summary>
+    /// The id a field's declared type names for an association edge (D-13): the element type of an array (any rank,
+    /// nested) and the type argument of <c>Nullable&lt;T&gt;</c>, then the id of a named type that is not a constructed
+    /// generic. <c>List&lt;B&gt;</c> and <c>Box&lt;B&gt;</c> therefore give null whatever <c>B</c> is, and so do an
+    /// unresolved type, a pointer, a type parameter and a tuple. The id is not checked against the model here: the
+    /// builder keeps only one that names a modelled <c>csharp</c> type.
+    /// </summary>
+    static string? FieldTypeId(ITypeSymbol? symbol)
+    {
+        while (true)
+        {
+            switch (symbol)
+            {
+                case IArrayTypeSymbol array:
+                    symbol = array.ElementType;
+                    continue;
+                case INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable when nullable.TypeArguments.Length == 1:
+                    symbol = nullable.TypeArguments[0];
+                    continue;
+                case INamedTypeSymbol { IsGenericType: false } named:
+                    return IdOf(named);
+                default:
+                    return null;
+            }
+        }
     }
 
     /// <summary>
