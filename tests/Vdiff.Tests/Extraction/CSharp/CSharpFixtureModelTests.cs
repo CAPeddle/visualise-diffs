@@ -361,4 +361,90 @@ public class CSharpFixtureModelTests
             Assert.Null(Assert.Single(model.Edges).To);
         }
     }
+
+    [Fact]
+    public void Two_runs_over_the_same_commits_give_byte_identical_base_and_head_model_files()
+    {
+        var fixture = FixtureLoader.Load(FixtureDirectory("csharp"), FixtureKind.Synthetic);
+        var (repo, baseId, headId) = FixtureHarness.BuildSyntheticRepo(fixture);
+        using (repo)
+        {
+            var outputs = new[] { "run-1", "run-2" }.Select(name =>
+            {
+                var outDir = Path.Combine(repo.Root, name);
+                var run = FixtureHarness.RunCli(FixtureHarness.CliArguments(fixture, repo.RepoDir, baseId, headId, outDir, configAsFlags: false), outDir);
+                Assert.True(run.ExitCode == 0 && run.Stderr.Length == 0, $"exit {run.ExitCode}: {run.Stderr}");
+                return outDir;
+            }).ToList();
+
+            foreach (var file in new[] { "base.model.json", "head.model.json" })
+            {
+                Assert.Equal(File.ReadAllBytes(Path.Combine(outputs[0], file)), File.ReadAllBytes(Path.Combine(outputs[1], file)));
+            }
+        }
+    }
+
+    [Fact]
+    public void Every_member_signature_the_golden_lists_is_spelled_the_same_in_the_models()
+    {
+        var golden = JsonDocument.Parse(File.ReadAllText(Path.Combine(FixtureDirectory("csharp"), "expected", "diff.json")));
+        var checkedCount = 0;
+        WithModels("csharp", (baseModel, head) =>
+        {
+            foreach (var type in golden.RootElement.GetProperty("types").EnumerateArray())
+            {
+                foreach (var member in type.GetProperty("members").EnumerateArray())
+                {
+                    foreach (var (suffix, model) in new[] { ("before", baseModel), ("after", head) })
+                    {
+                        if (!member.TryGetProperty("signature_" + suffix, out var expected))
+                        {
+                            continue;
+                        }
+
+                        var actual = model.Types.Single(t => t.Id == type.GetProperty("id").GetString())
+                            .Members.Single(m => m.Key == member.GetProperty("key").GetString());
+                        Assert.Equal(expected.GetString(), actual.Signature);
+                        checkedCount++;
+                    }
+                }
+            }
+        });
+
+        // Added, removed and changed members all carry at least one side: nothing was skipped silently.
+        Assert.Equal(10, checkedCount);
+    }
+
+    [Fact]
+    public void A_signature_has_no_modifier_attribute_accessor_constraint_or_body_and_collapses_whitespace()
+    {
+        const string Source = """
+            namespace N;
+            public class C<T>
+            {
+                [Obsolete("old")] public int Count { get { return 1; } set { } }
+                protected internal static readonly Dictionary<string,   int> Map = new(), Other = new();
+                public static async Task<int> Run<TKey>(TKey   key,
+                    int count) where TKey : class { return 1; }
+                [DebuggerHidden] private C(int x) { }
+                public int Total => 3;
+            }
+            """;
+        var offsets = Utf8Offsets.Build(System.Text.Encoding.UTF8.GetBytes(Source));
+        var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
+            Microsoft.CodeAnalysis.Text.SourceText.From(offsets.Text), path: "c.cs");
+
+        var members = Assert.Single(CSharpSyntaxModel.Walk(tree, "c.cs", offsets)).Members;
+
+        Assert.Equal(
+            [
+                ("Count", "int Count"),
+                ("Map", "Dictionary<string, int> Map"),
+                ("Other", "Dictionary<string, int> Other"),
+                ("Run<>(TKey key, int count)", "Task<int> Run<TKey>(TKey key, int count)"),
+                ("C(int x)", "C(int x)"),
+                ("Total", "int Total"),
+            ],
+            members.Select(m => (m.Key, m.Signature)));
+    }
 }
