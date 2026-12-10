@@ -6,6 +6,7 @@ using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Core.Output;
 using Vdiff.Core.Pipeline;
+using Vdiff.Tests.Fixtures;
 using Vdiff.Tests.Support;
 
 namespace Vdiff.Tests.Extraction.CSharp;
@@ -245,9 +246,10 @@ public class CSharpProjectScopeTests
             }
             else
             {
-                // Not extracted, and not read as a project-less file either.
+                // Not extracted, and not read as a project-less file either; the one changed file the rule took out is counted.
                 Assert.DoesNotContain(run.Result.Head.Files, f => f.Language == Languages.CSharp);
                 Assert.Empty(run.Result.Head.Types);
+                Assert.Contains("vdiff: 1 changed C# file(s) in test projects skipped (tests rule)\n", run.Result.Notes);
             }
         }
     }
@@ -262,6 +264,7 @@ public class CSharpProjectScopeTests
         repo.Write("src/A/A1.cs", Source("Synthetic.A", "A1"));
         repo.Write("src/B/B.csproj", Sdk(items: link));
         repo.Write("src/B/B1.cs", "using Synthetic.Shared;\n\nnamespace Synthetic.B;\n\npublic class B1\n{\n    public Common Link;\n}\n");
+        repo.Write("src/B/B2.cs", "using Synthetic.Shared;\n\nnamespace Synthetic.B;\n\npublic class B2 : Common\n{\n}\n");
         var baseId = repo.Commit("base");
         repo.Write("shared/Common.cs", Source("Synthetic.Shared", "Common", "    public int Size;\n"));
         var headId = repo.Commit("head");
@@ -270,12 +273,15 @@ public class CSharpProjectScopeTests
 
         foreach (var (model, output) in new[] { (run.Result.Base, run.BaseOutput), (run.Result.Head, run.HeadOutput) })
         {
-            Assert.Equal(["shared/Common.cs", "src/A/A1.cs", "src/B/B1.cs"], CSharpFiles(model));
+            Assert.Equal(["shared/Common.cs", "src/A/A1.cs", "src/B/B1.cs", "src/B/B2.cs"], CSharpFiles(model));
             Assert.Single(model.Types, t => t.Id == "class Synthetic.Shared.Common");
             Assert.Empty(model.Duplicates);
 
-            // B still compiles the shared file, so the field type in B1 resolves.
+            // B still compiles the shared file, so the field type in B1 resolves, and B2's base resolves to the
+            // shared type the model holds (output under A) although B does not output the file.
             Assert.Equal(0, output.Files.Single(f => f.Path == "src/B/B1.cs").UnresolvedSymbols);
+            var edge = Assert.Single(model.Edges, e => e.From.Id == "class Synthetic.B.B2");
+            Assert.Equal(new TypeRef(Languages.CSharp, "class Synthetic.Shared.Common"), edge.To);
         }
     }
 
@@ -410,5 +416,93 @@ public class CSharpProjectScopeTests
         var empty = Assert.Single(run.Result.Head.Files, f => f.Path == "lib/Empty.cs");
         Assert.Equal(0, empty.ErrorNodes);
         Assert.All(run.Result.Head.Types, t => Assert.NotEqual("lib/Empty.cs", t.File));
+    }
+
+    static (int ExitCode, string Stderr, ModelFile Base, ModelFile Head) RunCli(SyntheticRepo repo, string baseId, string headId)
+    {
+        var outDir = Path.Combine(repo.Root, "cli-out");
+        var run = FixtureHarness.RunCli(["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", outDir], outDir);
+        var options = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower };
+        ModelFile Read(string name) =>
+            System.Text.Json.JsonSerializer.Deserialize<ModelFile>(File.ReadAllText(Path.Combine(outDir, name)), options)!;
+        return (run.ExitCode, run.Stderr, Read("base.model.json"), Read("head.model.json"));
+    }
+
+    [Fact]
+    public void Through_the_command_line_a_props_only_change_still_extracts_the_projects_under_it()
+    {
+        // No changed file is in scope here, which is where a command-line short cut would skip the run.
+        using var repo = new SyntheticRepo();
+        repo.Write("src/Directory.Build.props", Props("1"));
+        repo.Write("src/A/A.csproj", Sdk());
+        repo.Write("src/A/A1.cs", Source("Synthetic.A", "A1"));
+        repo.Write("src/B/B.csproj", Sdk());
+        repo.Write("src/B/B1.cs", Source("Synthetic.B", "B1"));
+        var baseId = repo.Commit("base");
+        repo.Write("src/Directory.Build.props", Props("2"));
+        var headId = repo.Commit("head");
+
+        var (exit, stderr, baseModel, headModel) = RunCli(repo, baseId, headId);
+
+        Assert.Equal((0, ""), (exit, stderr));
+        Assert.Equal(["src/A/A1.cs", "src/B/B1.cs"], CSharpFiles(baseModel));
+        Assert.Equal(["src/A/A1.cs", "src/B/B1.cs"], CSharpFiles(headModel));
+    }
+
+    [Fact]
+    public void Through_the_command_line_a_project_file_only_change_extracts_that_project()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("src/A/A.csproj", Sdk());
+        repo.Write("src/A/A1.cs", Source("Synthetic.A", "A1"));
+        repo.Write("src/B/B.csproj", Sdk());
+        repo.Write("src/B/B1.cs", Source("Synthetic.B", "B1"));
+        var baseId = repo.Commit("base");
+        repo.Write("src/A/A.csproj", Sdk(items: "  <ItemGroup>\n    <None Include=\"notes.txt\" />\n  </ItemGroup>\n"));
+        var headId = repo.Commit("head");
+
+        var (exit, stderr, baseModel, headModel) = RunCli(repo, baseId, headId);
+
+        Assert.Equal((0, ""), (exit, stderr));
+        Assert.Equal(["src/A/A1.cs"], CSharpFiles(baseModel));
+        Assert.Equal(["src/A/A1.cs"], CSharpFiles(headModel));
+    }
+
+    [Fact]
+    public void Only_the_first_512_project_files_of_a_tree_are_read_and_a_run_note_says_so()
+    {
+        // Built by hand, not through git: 513 tiny project files and one changed file in the last of them.
+        var root = Path.Combine(Path.GetTempPath(), "vdiff-cap-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var written = new Dictionary<string, long>(StringComparer.Ordinal);
+            for (var i = 0; i <= CsprojEvaluator.MaxProjects; i++)
+            {
+                var directory = $"p{i:D3}";
+                Directory.CreateDirectory(Path.Combine(root, directory));
+                File.WriteAllText(Path.Combine(root, directory, "P.csproj"), Sdk());
+                written[$"{directory}/P.csproj"] = 1;
+            }
+
+            var last = $"p{CsprojEvaluator.MaxProjects:D3}/A.cs";
+            File.WriteAllText(Path.Combine(root, last.Replace('/', Path.DirectorySeparatorChar)), Source("Synthetic.Last", "A"));
+            written[last] = 1;
+            var config = Vdiff.Core.Config.EffectiveConfig.Defaults;
+            var side = new ExtractionSide(
+                "head", root, new ExportResult(root, written, []), [last], config,
+                new Vdiff.Core.Scope.ScopeFilter(config, [".cs"]), ExtractionBudget.None);
+
+            var (baseOutput, headOutput) = new CSharpExtractor(ReferencePacks.FromEnvironment()).Extract(side, side with { Side = "base" });
+
+            // The 513th project (by path) is never read, so its changed file belongs to no project the run knows.
+            var file = Assert.Single(headOutput.Files);
+            Assert.Equal((last, CSharpExtractor.ReasonNoProject), (file.Path, file.FallbackReason));
+            Assert.Contains("vdiff: only the first 512 C# project files of a tree were read\n", headOutput.Notes);
+            Assert.Equal(headOutput.Notes, baseOutput.Notes);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 }

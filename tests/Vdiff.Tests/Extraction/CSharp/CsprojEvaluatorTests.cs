@@ -201,6 +201,27 @@ public sealed class CsprojEvaluatorTests : IDisposable
     }
 
     [Fact]
+    public void A_condition_on_the_target_framework_sees_the_first_framework_of_a_plural_only_project()
+    {
+        // The inner build of a multi-targeted project has TargetFramework from the start, so conditions on it in the
+        // project body hold for the evaluated (first listed) framework, not against an empty value.
+        var result = Evaluate(
+            "p/P.csproj",
+            Sdk(
+                Group("    <TargetFrameworks>net8.0;net48</TargetFrameworks>\n")
+                + Group("    <DefineConstants>FOR_NET8</DefineConstants>\n", "'$(TargetFramework)' == 'net8.0'")
+                + Group("    <DefineConstants>$(DefineConstants);FOR_NET48</DefineConstants>\n", "'$(TargetFramework)' == 'net48'")
+                + Group("    <TargetFramework>net48</TargetFramework>\n", "'$(TargetFramework)' == 'net8.0'"),
+                framework: null),
+            "p/a.cs");
+
+        Assert.Null(result.FallbackReason);
+        Assert.Equal("net8.0", result.TargetFramework);
+        Assert.Contains("FOR_NET8", result.Defines);
+        Assert.DoesNotContain("FOR_NET48", result.Defines);
+    }
+
+    [Fact]
     public void Define_constants_add_symbols_after_the_configuration_and_framework_symbols()
     {
         var result = Evaluate("p/P.csproj", Sdk(Group("    <DefineConstants>$(DefineConstants);ONE;TWO</DefineConstants>\n")));

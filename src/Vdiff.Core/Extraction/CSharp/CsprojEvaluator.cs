@@ -254,6 +254,7 @@ public static class CsprojEvaluator
         readonly HashSet<string> _compileSet = new(StringComparer.Ordinal);
         readonly List<(string Include, string Directive)> _usings = [];
         string? _reason;
+        string? _pinnedFramework;
         bool _sdk;
         int _globs;
 
@@ -290,7 +291,6 @@ public static class CsprojEvaluator
             }
 
             _sdk = sdk is not null;
-            SeedProperties();
 
             // Properties: the props file's first, so the project overrides them.
             var files = new List<(XElement Root, string Directory)>();
@@ -300,10 +300,18 @@ public static class CsprojEvaluator
             }
 
             files.Add((project, _directory));
-            foreach (var (root, directory) in files)
+            var loaded = _reason;
+            ReadAllProperties(files);
+
+            // A multi-targeted project is evaluated once per framework with TargetFramework a global property from the
+            // start (MSBuild's inner build), so a condition on it anywhere in the project sees it. With only the plural
+            // form set, the first listed framework is pinned (research A8) and the properties are read again with it.
+            if (_sdk && Value("TargetFramework").Length == 0
+                && Value("TargetFrameworks").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() is { } first)
             {
-                _properties["MSBuildThisFileDirectory"] = VirtualRoot + directory;
-                ReadProperties(root);
+                _pinnedFramework = first;
+                _reason = loaded;
+                ReadAllProperties(files);
             }
 
             var framework = ResolveFramework();
@@ -370,6 +378,22 @@ public static class CsprojEvaluator
             {
                 ImportedProps = imported,
             };
+        }
+
+        void ReadAllProperties(List<(XElement Root, string Directory)> files)
+        {
+            _properties.Clear();
+            SeedProperties();
+            if (_pinnedFramework is not null)
+            {
+                _properties["TargetFramework"] = _pinnedFramework;
+            }
+
+            foreach (var (root, directory) in files)
+            {
+                _properties["MSBuildThisFileDirectory"] = VirtualRoot + directory;
+                ReadProperties(root);
+            }
         }
 
         void SeedProperties()
@@ -482,8 +506,11 @@ public static class CsprojEvaluator
             foreach (var property in group.Elements())
             {
                 var name = property.Name.LocalName;
-                if (!Holds(property) || name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase))
+                if (!Holds(property)
+                    || name.StartsWith("MSBuild", StringComparison.OrdinalIgnoreCase)
+                    || (_pinnedFramework is not null && name.Equals("TargetFramework", StringComparison.OrdinalIgnoreCase)))
                 {
+                    // A global property, which the inner build's TargetFramework is, cannot be set from the project.
                     continue;
                 }
 

@@ -75,10 +75,11 @@ public sealed class CSharpExtractor : IExtractor
 
     /// <summary>
     /// A file read and parsed; <c>Walked</c> is null when the walk gave up on hostile nesting. <c>Emit</c> is false for
-    /// a file that only feeds its project's compilation: one a scope rule or a generated-code marker excludes, or one an
-    /// earlier project already outputs.
+    /// a file that only feeds its project's compilation. <c>Suppressed</c> is the part of that which is about the file
+    /// itself (a scope rule or a generated-code marker excludes it); a file an earlier project already outputs is not
+    /// suppressed, so its types still count as modelled for this project's base resolution.
     /// </summary>
-    sealed record ParsedFile(string Path, SyntaxTree Tree, int ErrorNodes, IReadOnlyList<CSharpSyntaxModel.WalkedType>? Walked, bool Emit);
+    sealed record ParsedFile(string Path, SyntaxTree Tree, int ErrorNodes, IReadOnlyList<CSharpSyntaxModel.WalkedType>? Walked, bool Emit, bool Suppressed);
 
     readonly ReferencePacks _packs;
 
@@ -398,15 +399,16 @@ public sealed class CSharpExtractor : IExtractor
         // The text is the one the offset table was built with, so a tree position is a table position.
         var tree = CSharpSyntaxTree.ParseText(SourceText.From(offsets.Text), options, path, token);
         var errorNodes = tree.GetDiagnostics(token).Count(d => d.Severity == DiagnosticSeverity.Error);
-        var emit = firstOwner && !IsSuppressed(side, path, tree, token);
+        var suppressed = IsSuppressed(side, path, tree, token);
+        var emit = firstOwner && !suppressed;
         try
         {
-            return new ParsedFile(path, tree, errorNodes, CSharpSyntaxModel.WalkDeclarations(tree, path, offsets), emit);
+            return new ParsedFile(path, tree, errorNodes, CSharpSyntaxModel.WalkDeclarations(tree, path, offsets), emit, suppressed);
         }
         catch (InsufficientExecutionStackException)
         {
             // Nesting too deep to walk: the file reads as partial rather than the run failing (R-07).
-            return new ParsedFile(path, tree, errorNodes + 1, null, emit);
+            return new ParsedFile(path, tree, errorNodes + 1, null, emit, suppressed);
         }
     }
 
@@ -495,7 +497,7 @@ public sealed class CSharpExtractor : IExtractor
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, concurrentBuild: false)
                 .WithNullableContextOptions(NullableContext(project.Nullable)));
         var modelledIds = parsed
-            .Where(f => f.Emit)
+            .Where(f => !f.Suppressed)
             .SelectMany(f => f.Walked ?? [])
             .Select(w => CSharpSemantics.WalkedId(w.Type))
             .ToHashSet(StringComparer.Ordinal);
