@@ -81,7 +81,10 @@ internal sealed class PathIndex
 /// compile items, conditions made of <c>==</c>, <c>!=</c>, <c>And</c>, <c>Or</c>, <c>!</c>, parentheses and
 /// <c>Exists()</c>, and <c>$(Property)</c> expansion over the properties it knows. Anything else (an <c>Import</c>, a
 /// <c>Target</c>, a property function, an item or metadata reference, an unknown property in a condition or a path, an SDK
-/// other than <c>Microsoft.NET.Sdk</c>) gives a fallback reason and is never guessed at. Every path is resolved against
+/// other than <c>Microsoft.NET.Sdk</c>) gives a fallback reason and is never guessed at: <c>unsupported-sdk</c>,
+/// <c>unsupported-import</c>, <c>unsupported-target</c>, <c>unsupported-condition</c>, <c>unsupported-property</c>,
+/// <c>unsupported-item</c> or <c>project-too-large</c> (the spellings are constants of <see cref="CSharpExtractor"/>),
+/// the first one met in evaluation order. Every path is resolved against
 /// the list of exported paths and confined to the tree, so a file outside the export is never read.
 /// </summary>
 public static class CsprojEvaluator
