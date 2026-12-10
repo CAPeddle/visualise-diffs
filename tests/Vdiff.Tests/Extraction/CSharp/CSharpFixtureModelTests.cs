@@ -293,6 +293,29 @@ public class CSharpFixtureModelTests
     }
 
     [Fact]
+    public void A_base_the_model_does_not_hold_resolves_no_type_and_is_not_an_unresolved_symbol()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("lib/Lib.csproj", Project("net10.0"));
+        repo.Write("lib/A.cs", "namespace Synthetic.Lib;\n\npublic class A { }\n");
+        var baseId = repo.Commit("base");
+        repo.Write("lib/D.cs", "namespace Synthetic.Lib;\n\npublic class D : A, System.IDisposable\n{\n    public void Dispose() { }\n}\n");
+        var headId = repo.Commit("head");
+
+        using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, "trees"), _ => null);
+        var result = TracerPipeline.Run(
+            new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [new CSharpExtractor(ReferencePacks.FromEnvironment())]);
+
+        // A framework type resolves, but it is not a type of the model, so the edge keeps its written name and has no `to`:
+        // every `to` of a model names a type that model holds.
+        var edges = result.Head.Edges.OrderBy(e => e.ToName, StringComparer.Ordinal).ToList();
+        Assert.Equal(["A", "System.IDisposable"], edges.Select(e => e.ToName));
+        Assert.Equal(new TypeRef(Languages.CSharp, "class Synthetic.Lib.A"), edges[0].To);
+        Assert.Null(edges[1].To);
+        Assert.Equal(0, Assert.Single(result.Head.Extraction.Languages, l => l.Language == Languages.CSharp).UnresolvedSymbols);
+    }
+
+    [Fact]
     public void Without_the_reference_pack_both_sides_are_syntax_only_with_the_same_ids_and_the_run_still_succeeds()
     {
         List<string>? semanticIdentity = null;
@@ -333,7 +356,7 @@ public class CSharpFixtureModelTests
 
         foreach (var model in new[] { result.Base, result.Head })
         {
-            AssertEveryFileIsSyntaxOnlyCSharp(model, CSharpExtractor.ReasonUnsupportedTargetFramework);
+            AssertEveryFileIsSyntaxOnlyCSharp(model, "unsupported-target-framework");
             Assert.Equal("class Synthetic.Old.Legacy", Assert.Single(model.Types).Id);
         }
     }
@@ -357,7 +380,7 @@ public class CSharpFixtureModelTests
         // The head framework has no pin row, so the base side, whose pack is cached, is syntax-only too: no `to` appears on one side only.
         foreach (var model in new[] { result.Base, result.Head })
         {
-            AssertEveryFileIsSyntaxOnlyCSharp(model, CSharpExtractor.ReasonUnsupportedTargetFramework);
+            AssertEveryFileIsSyntaxOnlyCSharp(model, "unsupported-target-framework");
             Assert.Null(Assert.Single(model.Edges).To);
         }
     }

@@ -108,7 +108,9 @@ change.
   of the same language.
 - The Roslyn C# extractor (Phase 4) resolves bases semantically, so its `to` is the resolved
   symbol's full id. A written base `Document` in namespace `Synthetic.Orders` gives
-  `class Synthetic.Orders.Document`.
+  `class Synthetic.Orders.Document`. A base that resolves to a type the model does not hold (a
+  framework type, or one declared in a project that was not extracted) has no `to`, so every `to`
+  of a model names a type of that model.
 
 **Association edges.** One rule for every language (D-11 as amended, D-13). Only a member of kind
 `field` can create an `association` edge; properties and events do not. The edge exists only when the
