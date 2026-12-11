@@ -405,6 +405,22 @@ public sealed class CsprojEvaluatorTests : IDisposable
     }
 
     [Fact]
+    public void A_target_framework_with_an_oversized_version_neither_throws_nor_loops_and_gets_no_framework_symbols()
+    {
+        // The first moniker overflows an int and the second would loop once per version, so the overflow comes first.
+        string[] monikers = ["net99999999999.0", "net900000000.0"];
+        for (var folder = 0; folder < monikers.Length; folder++)
+        {
+            var result = Evaluate($"f{folder}/P.csproj", Sdk(framework: monikers[folder]), $"f{folder}/a.cs");
+
+            Assert.Null(result.FallbackReason);
+            Assert.Equal(monikers[folder], result.TargetFramework);
+            Assert.Equal([$"f{folder}/a.cs"], result.CompileItems);
+            Assert.Equal(["DEBUG", "TRACE"], result.Defines);
+        }
+    }
+
+    [Fact]
     public void A_project_with_more_glob_items_than_the_cap_is_reported_too_large()
     {
         var items = string.Concat(Enumerable.Range(0, CsprojEvaluator.MaxGlobItems + 1)

@@ -128,7 +128,7 @@ public static class CsprojEvaluator
     /// The preprocessor symbols the SDK generates for a target framework moniker: <c>NET</c> and its version series for
     /// <c>netN.M</c> (N at least 5) with the .NET Core family, <c>NETCOREAPP</c> and its series, <c>NETSTANDARD</c> and
     /// its series, or <c>NETFRAMEWORK</c> and its series for <c>net48</c> and the like. A platform suffix adds the
-    /// platform's name. A moniker of another shape gives none.
+    /// platform's name. A moniker of another shape, including one with more than two digits in a version part, gives none.
     /// </summary>
     static List<string> FrameworkDefines(string framework)
     {
@@ -203,7 +203,7 @@ public static class CsprojEvaluator
         return m < major || (m == major && n <= minor);
     }
 
-    static readonly Regex DottedMoniker = new(@"^(?<family>netcoreapp|netstandard|net)(?<major>\d+)\.(?<minor>\d+)$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
+    static readonly Regex DottedMoniker = new(@"^(?<family>netcoreapp|netstandard|net)(?<major>\d{1,2})\.(?<minor>\d{1,2})$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
     static readonly Regex FrameworkMoniker = new(@"^net(?<digits>\d{2,3})$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
