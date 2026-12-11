@@ -197,6 +197,57 @@ public class ReferencePackTests
         Assert.Single(handler.Requests);
     }
 
+    [Fact]
+    public void A_restore_never_starts_once_the_soft_budget_has_passed_and_the_hard_budget_cancels_one_in_progress()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("lib/Lib.csproj", Project("net10.0"));
+        repo.Write("lib/A.cs", "namespace Synthetic.Lib;\n\npublic class A\n{\n}\n");
+        var baseId = repo.Commit("base");
+        repo.Write("lib/B.cs", "namespace Synthetic.Lib;\n\npublic class B : A\n{\n}\n");
+        var headId = repo.Commit("head");
+        var nupkg = SmallPack();
+        var pin = PinFor(nupkg);
+
+        // The handler serves only while its token is live, so an unlinked hard budget would publish the pack,
+        // and a skipped restore makes no request.
+        (RecordingHandler Handler, TempCache Cache, PipelineResult Result) Run(string trees, BudgetSettings settings)
+        {
+            var cache = new TempCache();
+            var handler = new RecordingHandler((_, token) => token.IsCancellationRequested
+                ? Task.FromCanceled<HttpResponseMessage>(token)
+                : Task.FromResult(RecordingHandler.Ok(nupkg)));
+            var extractor = new CSharpExtractor(new ReferencePacks(cache.Path, offline: false, handler, [pin]));
+            using var workspace = TreeWorkspace.Create(Path.Combine(repo.Root, trees), _ => null);
+            var result = TracerPipeline.Run(
+                new GitObjectReader(repo.RepoDir), new TreeExporter(repo.RepoDir), baseId, headId, workspace.Roots, [], [], [extractor],
+                budgetSettings: settings);
+            return (handler, cache, result);
+        }
+
+        void AssertDegraded(PipelineResult result)
+        {
+            var files = result.Head.Files.Where(f => f.Language == Languages.CSharp).ToList();
+            Assert.NotEmpty(files);
+            Assert.All(files, f => Assert.Equal((Modes.SyntaxOnly, CSharpExtractor.ReasonTimeBudget), (f.Mode, f.FallbackReason)));
+        }
+
+        var (softHandler, softCache, soft) = Run("trees-soft", new BudgetSettings(TimeSpan.Zero, TimeSpan.FromMinutes(10)));
+        using (softCache)
+        {
+            Assert.Empty(softHandler.Requests);
+            Assert.Empty(Directory.Exists(softCache.Path) ? Directory.EnumerateFileSystemEntries(softCache.Path, "*", SearchOption.AllDirectories) : []);
+            AssertDegraded(soft);
+        }
+
+        var (_, hardCache, hard) = Run("trees-hard", new BudgetSettings(TimeSpan.FromMinutes(10), TimeSpan.Zero));
+        using (hardCache)
+        {
+            Assert.Empty(Directory.Exists(hardCache.Path) ? Directory.EnumerateFileSystemEntries(hardCache.Path, "*", SearchOption.AllDirectories) : []);
+            AssertDegraded(hard);
+        }
+    }
+
     // ---- failure paths (T-04-25 to T-04-29, R-07) ------------------------------------------------------------
 
     /// <summary>A body with no declared length, so only the count of bytes read can stop it.</summary>
