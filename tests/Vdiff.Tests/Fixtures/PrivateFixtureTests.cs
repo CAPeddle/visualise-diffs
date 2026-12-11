@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Vdiff.Core.Model;
 using Vdiff.Core.Process;
 using Vdiff.Tests.Support;
 using Xunit.Abstractions;
@@ -201,6 +203,101 @@ public class PrivateFixtureTests(ITestOutputHelper output)
         Assert.True(File.Exists(Path.Combine(privateOut, "fixture-report.md")));
         Assert.True(File.Exists(Path.Combine(privateOut, "small-cpp", "out", "diff.json")));
         Assert.True(File.Exists(Path.Combine(privateOut, "small-cpp", "diff.diff")));
+    }
+
+    // ---- per-shape metrics (D-09) ----
+
+    static SourceSpan Span => new(0, 1, 1, 1);
+
+    static MemberModel Member(string name) => new(name, name, "field", "public", [], name, Span);
+
+    static TypeModel TypeIn(string language, string id, string file, params string[] members) =>
+        new(language, id, id, "class", id, "", null, false, file, null, [], [], Span, members.Select(Member).ToList());
+
+    static ModelFile Model(
+        IReadOnlyList<ModelFileEntry> files, IReadOnlyList<TypeModel> types, IReadOnlyList<LanguageExtraction> languages) =>
+        new(ModelFile.SchemaName, new ExtractionInfo(languages), files, [], types, [], []);
+
+    [Fact]
+    [Trait("Category", "Fixtures")]
+    public void RenderMetrics_prints_counts_per_side_language_and_mode_in_a_fixed_order()
+    {
+        var baseModel = Model(
+            [
+                new ModelFileEntry("a.cs", "csharp", "semantic", null, 0),
+                new ModelFileEntry("b.cs", "csharp", "syntax-only", "unresolved-over-threshold", 0),
+                new ModelFileEntry("c.cs", "csharp", "syntax-only", "unresolved-over-threshold", 0),
+                new ModelFileEntry("d.h", "cpp", "syntax-only", null, 0),
+            ],
+            [
+                TypeIn("csharp", "A", "a.cs", "x", "y"),
+                TypeIn("csharp", "B", "b.cs", "z"),
+                TypeIn("cpp", "D", "d.h", "w"),
+            ],
+            [
+                new LanguageExtraction("csharp", "roslyn", "semantic", null, 7, []),
+                new LanguageExtraction("cpp", "tree-sitter", "syntax-only", null, null, []),
+            ]);
+        var headModel = Model([], [], []);
+
+        var text = PrivateFixtures.RenderMetrics(baseModel, headModel, TimeSpan.FromMilliseconds(1235));
+
+        const string expected =
+            "side: base\n" +
+            "language: cpp\n" +
+            "  semantic: files=0 types=0 members=0\n" +
+            "  syntax-only: files=1 types=1 members=1\n" +
+            "  scanner: files=0 types=0 members=0\n" +
+            "  unresolved_symbols: none reported\n" +
+            "  fallback_reasons: none\n" +
+            "language: csharp\n" +
+            "  semantic: files=1 types=1 members=2\n" +
+            "  syntax-only: files=2 types=1 members=1\n" +
+            "  scanner: files=0 types=0 members=0\n" +
+            "  unresolved_symbols: 7\n" +
+            "  fallback_reason unresolved-over-threshold: files=2\n" +
+            "side: head\n" +
+            "wall_seconds: 1.235\n";
+        Assert.Equal(expected, text);
+    }
+
+    [Fact]
+    [Trait("Category", "Fixtures")]
+    public void RenderMetrics_formats_the_wall_time_with_the_invariant_culture()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            var comma = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            comma.NumberFormat.NumberDecimalSeparator = ",";
+            CultureInfo.CurrentCulture = comma;
+
+            var text = PrivateFixtures.RenderMetrics(Model([], [], []), Model([], [], []), TimeSpan.FromSeconds(2.5));
+
+            Assert.EndsWith("wall_seconds: 2.500\n", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Fixtures")]
+    public void A_private_run_writes_metrics_beside_the_other_shape_files_and_the_console_line_is_unchanged()
+    {
+        using var standIn = new StandIn();
+        var privateOut = standIn.NewOut();
+
+        var result = RunPrivate(standIn, privateOut);
+
+        Assert.Equal(["small-cpp: PENDING 2026-11-20"], result.Lines);
+        Assert.Equal("small-cpp: PENDING 2026-11-20\n", File.ReadAllText(Path.Combine(privateOut, "private-run.txt")));
+        var metrics = File.ReadAllText(Path.Combine(privateOut, "small-cpp", "metrics.txt"));
+        Assert.StartsWith("side: base\n", metrics, StringComparison.Ordinal);
+        Assert.Contains("\nside: head\n", metrics, StringComparison.Ordinal);
+        Assert.Contains("\nwall_seconds: ", metrics, StringComparison.Ordinal);
+        Assert.DoesNotContain("metrics", string.Join("\n", result.Lines), StringComparison.Ordinal);
     }
 
     // ---- refusals and leak checks ----
