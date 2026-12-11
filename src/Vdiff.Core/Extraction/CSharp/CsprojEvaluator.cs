@@ -104,6 +104,9 @@ public static class CsprojEvaluator
     /// <summary>The deepest nesting of <c>!</c> and parentheses a condition may have (T-04-18); a deeper one is outside the subset and reads as <c>unsupported-condition</c>, never a stack overflow.</summary>
     public const int MaxConditionNesting = 64;
 
+    /// <summary>The most characters <c>$(Name)</c> expansion may substitute over one project's evaluation (T-04-23); a substitution past it reads as a property that cannot be evaluated.</summary>
+    public const int MaxExpandedChars = 1024 * 1024;
+
     /// <summary>The symbols every Debug build defines.</summary>
     static readonly string[] ConfigurationDefines = ["DEBUG", "TRACE"];
 
@@ -260,6 +263,7 @@ public static class CsprojEvaluator
         string? _pinnedFramework;
         bool _sdk;
         int _globs;
+        int _expanded;
 
         public ProjectEvaluation(string treeRoot, string projectPath, PathIndex index)
         {
@@ -584,7 +588,8 @@ public static class CsprojEvaluator
 
         /// <summary>
         /// <paramref name="text"/> with every <c>$(Name)</c> replaced from the known properties. An item or metadata
-        /// reference, a property function, an unknown property or one whose value could not be evaluated is an issue.
+        /// reference, a property function, an unknown property or one whose value could not be evaluated is an issue, and
+        /// so is a substitution that would take the evaluation past <see cref="MaxExpandedChars"/> substituted characters.
         /// </summary>
         (string Value, Issue Issue) Expand(string text)
         {
@@ -610,8 +615,13 @@ public static class CsprojEvaluator
                     issue = Issue.UnknownProperty;
                     close = close < 0 ? text.Length - 1 : close;
                 }
+                else if (value.Length > MaxExpandedChars - _expanded)
+                {
+                    return (text, Issue.UnknownProperty);
+                }
                 else
                 {
+                    _expanded += value.Length;
                     builder.Append(value);
                 }
 
