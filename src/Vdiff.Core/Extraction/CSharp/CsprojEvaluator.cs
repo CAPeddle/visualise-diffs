@@ -101,6 +101,12 @@ public static class CsprojEvaluator
     /// <summary>The most glob items (an <c>Include</c> with a wildcard) one project may hold (T-04-23).</summary>
     public const int MaxGlobItems = 64;
 
+    /// <summary>The deepest nesting of <c>!</c> and parentheses a condition may have (T-04-18); a deeper one is outside the subset and reads as <c>unsupported-condition</c>, never a stack overflow.</summary>
+    public const int MaxConditionNesting = 64;
+
+    /// <summary>The most characters <c>$(Name)</c> expansion may substitute over one project's evaluation (T-04-23); a substitution past it reads as a property that cannot be evaluated.</summary>
+    public const int MaxExpandedChars = 1024 * 1024;
+
     /// <summary>The symbols every Debug build defines.</summary>
     static readonly string[] ConfigurationDefines = ["DEBUG", "TRACE"];
 
@@ -128,7 +134,7 @@ public static class CsprojEvaluator
     /// The preprocessor symbols the SDK generates for a target framework moniker: <c>NET</c> and its version series for
     /// <c>netN.M</c> (N at least 5) with the .NET Core family, <c>NETCOREAPP</c> and its series, <c>NETSTANDARD</c> and
     /// its series, or <c>NETFRAMEWORK</c> and its series for <c>net48</c> and the like. A platform suffix adds the
-    /// platform's name. A moniker of another shape gives none.
+    /// platform's name. A moniker of another shape, including one with more than two digits in a version part, gives none.
     /// </summary>
     static List<string> FrameworkDefines(string framework)
     {
@@ -203,7 +209,7 @@ public static class CsprojEvaluator
         return m < major || (m == major && n <= minor);
     }
 
-    static readonly Regex DottedMoniker = new(@"^(?<family>netcoreapp|netstandard|net)(?<major>\d+)\.(?<minor>\d+)$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
+    static readonly Regex DottedMoniker = new(@"^(?<family>netcoreapp|netstandard|net)(?<major>\d{1,2})\.(?<minor>\d{1,2})$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
     static readonly Regex FrameworkMoniker = new(@"^net(?<digits>\d{2,3})$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
@@ -257,6 +263,7 @@ public static class CsprojEvaluator
         string? _pinnedFramework;
         bool _sdk;
         int _globs;
+        int _expanded;
 
         public ProjectEvaluation(string treeRoot, string projectPath, PathIndex index)
         {
@@ -581,7 +588,8 @@ public static class CsprojEvaluator
 
         /// <summary>
         /// <paramref name="text"/> with every <c>$(Name)</c> replaced from the known properties. An item or metadata
-        /// reference, a property function, an unknown property or one whose value could not be evaluated is an issue.
+        /// reference, a property function, an unknown property or one whose value could not be evaluated is an issue, and
+        /// so is a substitution that would take the evaluation past <see cref="MaxExpandedChars"/> substituted characters.
         /// </summary>
         (string Value, Issue Issue) Expand(string text)
         {
@@ -607,8 +615,13 @@ public static class CsprojEvaluator
                     issue = Issue.UnknownProperty;
                     close = close < 0 ? text.Length - 1 : close;
                 }
+                else if (value.Length > MaxExpandedChars - _expanded)
+                {
+                    return (text, Issue.UnknownProperty);
+                }
                 else
                 {
+                    _expanded += value.Length;
                     builder.Append(value);
                 }
 
@@ -929,7 +942,8 @@ public static class CsprojEvaluator
     /// <summary>
     /// The condition grammar of the subset: <c>==</c> and <c>!=</c> between quoted strings (compared without case),
     /// <c>And</c>, <c>Or</c>, <c>!</c>, parentheses, <c>Exists('path')</c> and the literals <c>true</c> and <c>false</c>.
-    /// Anything else, including an operand that could not be expanded, makes the whole condition unsupported.
+    /// Anything else, including an operand that could not be expanded or a nesting of <c>!</c> and parentheses deeper than
+    /// <see cref="MaxConditionNesting"/>, makes the whole condition unsupported.
     /// </summary>
     sealed class ConditionParser
     {
@@ -953,6 +967,7 @@ public static class CsprojEvaluator
         readonly Func<string, string?> _expand;
         readonly Func<string, bool?> _exists;
         int _position;
+        int _depth;
 
         public ConditionParser(string condition, Func<string, string?> expand, Func<string, bool?> exists)
         {
@@ -1104,12 +1119,24 @@ public static class CsprojEvaluator
             return value;
         }
 
+        /// <summary>Enters one level of <c>!</c> or parentheses; past <see cref="MaxConditionNesting"/> the condition is outside the subset.</summary>
+        void Descend()
+        {
+            if (++_depth > MaxConditionNesting)
+            {
+                throw new UnsupportedException();
+            }
+        }
+
         bool Not()
         {
             if (Peek(Kind.Not))
             {
                 _position++;
-                return !Not();
+                Descend();
+                var inner = !Not();
+                _depth--;
+                return inner;
             }
 
             return Primary();
@@ -1120,8 +1147,10 @@ public static class CsprojEvaluator
             if (Peek(Kind.Open))
             {
                 _position++;
+                Descend();
                 var inner = Or();
                 Expect(Kind.Close);
+                _depth--;
                 return inner;
             }
 

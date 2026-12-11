@@ -31,7 +31,8 @@ namespace Vdiff.Core.Extraction.CSharp;
 /// before each project: once the soft limit has passed, or when the hard limit cancels the project in progress, the
 /// project is output from its changed files only, <c>syntax-only</c> with <c>time-budget</c> on both sides, never
 /// labelled stronger than what completed (R-09); the project files are read whatever the budget, because the caps of
-/// the evaluator bound that work.
+/// the evaluator bound that work. A reference pack missing from the cache is restored only before the soft limit, and the
+/// hard limit cancels a restore in progress.
 /// </summary>
 public sealed class CSharpExtractor : IExtractor
 {
@@ -146,7 +147,7 @@ public sealed class CSharpExtractor : IExtractor
             .ToList();
 
         // The one decision point: from both sides, before any file is parsed (Pitfall 12).
-        var modes = DecideModes(touched, baseProjects.Projects, headProjects.Projects);
+        var modes = DecideModes(touched, baseProjects.Projects, headProjects.Projects, baseSide.Budget, headSide.Budget);
 
         // One metadata reference per assembly file for the whole run: a pack's files are opened once, not per project.
         var references = new Dictionary<string, MetadataReference>(StringComparer.Ordinal);
@@ -252,12 +253,15 @@ public sealed class CSharpExtractor : IExtractor
     /// either side gets that reason on both (the ordinally first when the sides differ). Otherwise it is
     /// <c>semantic</c> only when its target framework's reference pack is in the cache for every side it is on;
     /// else it is <c>syntax-only</c> on both sides with the failing side's reason, head's when both fail
-    /// (<see cref="ReasonUnsupportedTargetFramework"/> or <see cref="ReasonReferencePackUnavailable"/>).
+    /// (<see cref="ReasonUnsupportedTargetFramework"/> or <see cref="ReasonReferencePackUnavailable"/>). A pack missing
+    /// from the cache is restored only while that side's soft budget lasts, and the hard budget cancels a restore in progress.
     /// </summary>
     internal Dictionary<string, ProjectMode> DecideModes(
         IReadOnlyList<string> touched,
         IReadOnlyDictionary<string, CsprojResult> baseProjects,
-        IReadOnlyDictionary<string, CsprojResult> headProjects)
+        IReadOnlyDictionary<string, CsprojResult> headProjects,
+        ExtractionBudget baseBudget,
+        ExtractionBudget headBudget)
     {
         var modes = new Dictionary<string, ProjectMode>(StringComparer.Ordinal);
         foreach (var project in touched)
@@ -274,8 +278,8 @@ public sealed class CSharpExtractor : IExtractor
                 continue;
             }
 
-            var (baseReferences, baseReason) = References(baseResult);
-            var (headReferences, headReason) = References(headResult);
+            var (baseReferences, baseReason) = References(baseResult, baseBudget);
+            var (headReferences, headReason) = References(headResult, headBudget);
             var reason = headReason ?? baseReason;
             modes[project] = reason is null
                 ? new ProjectMode(Modes.Semantic, null, baseReferences, headReferences)
@@ -286,14 +290,14 @@ public sealed class CSharpExtractor : IExtractor
     }
 
     /// <summary>The reference assemblies for one side's project, or why there are none. A side without the project needs none.</summary>
-    (IReadOnlyList<string> Dlls, string? Reason) References(CsprojResult? project)
+    (IReadOnlyList<string> Dlls, string? Reason) References(CsprojResult? project, ExtractionBudget budget)
     {
         if (project is null)
         {
             return ([], null);
         }
 
-        return _packs.TryGetReferences(project.TargetFramework ?? "", out var dlls, out var reason) ? (dlls, null) : ([], reason);
+        return _packs.TryGetReferences(project.TargetFramework ?? "", out var dlls, out var reason, budget) ? (dlls, null) : ([], reason);
     }
 
     /// <summary>

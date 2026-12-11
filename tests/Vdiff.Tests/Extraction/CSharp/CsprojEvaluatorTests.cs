@@ -405,6 +405,79 @@ public sealed class CsprojEvaluatorTests : IDisposable
     }
 
     [Fact]
+    public void A_target_framework_with_an_oversized_version_neither_throws_nor_loops_and_gets_no_framework_symbols()
+    {
+        // The first moniker overflows an int and the second would loop once per version, so the overflow comes first.
+        string[] monikers = ["net99999999999.0", "net900000000.0"];
+        for (var folder = 0; folder < monikers.Length; folder++)
+        {
+            var result = Evaluate($"f{folder}/P.csproj", Sdk(framework: monikers[folder]), $"f{folder}/a.cs");
+
+            Assert.Null(result.FallbackReason);
+            Assert.Equal(monikers[folder], result.TargetFramework);
+            Assert.Equal([$"f{folder}/a.cs"], result.CompileItems);
+            Assert.Equal(["DEBUG", "TRACE"], result.Defines);
+        }
+    }
+
+    [Fact]
+    public void A_condition_nested_past_the_nesting_cap_is_unsupported_instead_of_overflowing_the_stack()
+    {
+        var nots = new string('!', 200_000) + "true";
+        var opens = new string('(', 100_000) + "true" + new string(')', 100_000);
+        string[] hostile = [nots, opens];
+        for (var i = 0; i < hostile.Length; i++)
+        {
+            var result = Evaluate($"h{i}/P.csproj", Sdk(Group("    <DefineConstants>NOT_REACHED</DefineConstants>\n", hostile[i])), $"h{i}/a.cs");
+
+            Assert.Equal("unsupported-condition", result.FallbackReason);
+            Assert.Equal("net10.0", result.TargetFramework);
+            Assert.Equal([$"h{i}/a.cs"], result.CompileItems);
+            Assert.DoesNotContain("NOT_REACHED", result.Defines);
+        }
+
+        // Control: many terms, each nested half the cap, are wide, not deep, so the condition still holds.
+        var open = new string('(', CsprojEvaluator.MaxConditionNesting / 2);
+        var close = new string(')', CsprojEvaluator.MaxConditionNesting / 2);
+        var wide = string.Join(" And ", Enumerable.Repeat($"{open}'a' == 'a'{close}", 100));
+
+        var control = Evaluate("c/P.csproj", Sdk(Group("    <DefineConstants>CONTROL</DefineConstants>\n", wide)), "c/a.cs");
+
+        Assert.Null(control.FallbackReason);
+        Assert.Contains("CONTROL", control.Defines);
+    }
+
+    [Fact]
+    public void Property_expansion_past_the_expansion_cap_reads_as_unsupported_property_instead_of_exhausting_memory()
+    {
+        // Each project ends in DefineConstants, because a property that cannot be evaluated gives a reason only when
+        // something reads it. The 20-link chain comes first so that HEAD fails before it builds gigabytes.
+        static string Doubling(int links) =>
+            "    <A>" + new string('x', 10) + "</A>\n"
+            + string.Concat(Enumerable.Range(1, links).Select(i =>
+            {
+                var previous = i == 1 ? "A" : $"P{i - 1}";
+                return $"    <P{i}>$({previous})$({previous})</P{i}>\n";
+            }))
+            + $"    <DefineConstants>$(P{links})</DefineConstants>\n";
+
+        var copies = CsprojEvaluator.MaxExpandedChars / 50_000 + 2;
+        var fanOut = "    <A>" + new string('x', 50_000) + "</A>\n"
+            + string.Concat(Enumerable.Range(1, copies).Select(i => $"    <B{i}>$(A)</B{i}>\n"))
+            + $"    <DefineConstants>$(B{copies})</DefineConstants>\n";
+
+        string[] projects = [Doubling(20), fanOut, Doubling(40)];
+        for (var i = 0; i < projects.Length; i++)
+        {
+            var result = Evaluate($"x{i}/P.csproj", Sdk(Group(projects[i])), $"x{i}/a.cs");
+
+            Assert.Equal("unsupported-property", result.FallbackReason);
+            Assert.Equal("net10.0", result.TargetFramework);
+            Assert.Equal([$"x{i}/a.cs"], result.CompileItems);
+        }
+    }
+
+    [Fact]
     public void A_project_with_more_glob_items_than_the_cap_is_reported_too_large()
     {
         var items = string.Concat(Enumerable.Range(0, CsprojEvaluator.MaxGlobItems + 1)

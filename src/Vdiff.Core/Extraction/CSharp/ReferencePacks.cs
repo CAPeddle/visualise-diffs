@@ -29,7 +29,8 @@ internal sealed record RestoreLimits(long MaxDownloadBytes, int MaxEntries, long
 /// A missing pack is restored from one fixed host (D-07): the package file is downloaded over HTTPS, its SHA-512 is
 /// compared with the pin, only the pin's DLL folder is extracted into a staging directory, and that directory is
 /// moved into the cache in one step. There is no NuGet client, no <c>nuget.config</c> read, no credential and no
-/// redirect. Any failure leaves the cache as it was and gives <see cref="CSharpExtractor.ReasonReferencePackUnavailable"/>.
+/// redirect. Any failure leaves the cache as it was and gives <see cref="CSharpExtractor.ReasonReferencePackUnavailable"/>;
+/// so does a miss once the run's soft budget has passed.
 /// </summary>
 public sealed class ReferencePacks
 {
@@ -195,17 +196,19 @@ public sealed class ReferencePacks
 
     /// <summary>
     /// The reference assemblies for <paramref name="targetFramework"/>: the managed DLLs of a complete cache entry,
-    /// ordinal-sorted by path so a compilation is deterministic. A missing entry is restored first unless the cache is
-    /// offline. On failure <paramref name="reason"/> is
+    /// ordinal-sorted by path so a compilation is deterministic. A missing entry is restored first, unless the cache is
+    /// offline or the <paramref name="budget"/>'s soft limit has passed; the budget's hard token cancels a restore in
+    /// progress. On failure <paramref name="reason"/> is
     /// <see cref="CSharpExtractor.ReasonUnsupportedTargetFramework"/> (no pin row) or
     /// <see cref="CSharpExtractor.ReasonReferencePackUnavailable"/> (no complete entry, offline, a failed restore, or
     /// no managed assembly in the entry). Neither is a tool failure (R-07).
     /// </summary>
-    public bool TryGetReferences(string targetFramework, out IReadOnlyList<string> dlls, out string? reason)
+    /// <param name="budget">The run's budget (D-02); null means none. It is asked only when the entry is missing from an online cache.</param>
+    public bool TryGetReferences(string targetFramework, out IReadOnlyList<string> dlls, out string? reason, ExtractionBudget? budget = null)
     {
         if (!_resolved.TryGetValue(targetFramework, out var found))
         {
-            found = Resolve(targetFramework);
+            found = Resolve(targetFramework, budget ?? ExtractionBudget.None);
             _resolved[targetFramework] = found;
         }
 
@@ -213,7 +216,7 @@ public sealed class ReferencePacks
         return reason is null;
     }
 
-    (IReadOnlyList<string> Dlls, string? Reason) Resolve(string targetFramework)
+    (IReadOnlyList<string> Dlls, string? Reason) Resolve(string targetFramework, ExtractionBudget budget)
     {
         var pin = _pins.FirstOrDefault(p => string.Equals(p.Tfm, targetFramework, StringComparison.Ordinal));
         if (pin is null)
@@ -225,7 +228,7 @@ public sealed class ReferencePacks
         try
         {
             // A run that lost a race to another run that published a complete entry counts as success (R-06).
-            if (!IsComplete(entry, pin) && (Offline || !Restore(pin, entry)) && !IsComplete(entry, pin))
+            if (!IsComplete(entry, pin) && (Offline || budget.SoftExpired() || !Restore(pin, entry, budget.Hard)) && !IsComplete(entry, pin))
             {
                 return ([], CSharpExtractor.ReasonReferencePackUnavailable);
             }
@@ -273,9 +276,9 @@ public sealed class ReferencePacks
     /// <summary>
     /// Downloads, verifies, extracts and publishes one pack. Everything is staged in a sibling directory of the cache
     /// root and removed afterwards, so a failure leaves the cache as it was. The false return is the only failure
-    /// signal; nothing here throws to the caller.
+    /// signal; nothing here throws to the caller. <paramref name="hard"/> cancels a restore in progress.
     /// </summary>
-    bool Restore(PackPin pin, string entry)
+    bool Restore(PackPin pin, string entry, CancellationToken hard)
     {
         if (!SafeSegment.IsMatch(pin.PackageId) || !SafeSegment.IsMatch(pin.Version) || !IsWhitelistedFolder(pin.Folder))
         {
@@ -286,7 +289,7 @@ public sealed class ReferencePacks
         {
             // The restore is async because HttpClient bounds a body read only through a token; running it on the pool
             // keeps a caller's synchronization context out of the wait.
-            return Task.Run(() => RestoreAsync(pin, entry)).GetAwaiter().GetResult();
+            return Task.Run(() => RestoreAsync(pin, entry, hard)).GetAwaiter().GetResult();
         }
         catch (Exception e) when (e is HttpRequestException or IOException or UnauthorizedAccessException or InvalidDataException
                                       or OperationCanceledException or InvalidOperationException or NotSupportedException
@@ -303,14 +306,14 @@ public sealed class ReferencePacks
         && !folder.Contains('\\')
         && !folder.Split('/').Contains("..", StringComparer.Ordinal);
 
-    async Task<bool> RestoreAsync(PackPin pin, string entry)
+    async Task<bool> RestoreAsync(PackPin pin, string entry, CancellationToken hard)
     {
         var stage = Path.Combine(CacheRoot, ".stage-" + Guid.NewGuid().ToString("N"));
         try
         {
             Directory.CreateDirectory(stage);
             var package = Path.Combine(stage, "package.nupkg");
-            if (!await DownloadAsync(pin, package).ConfigureAwait(false))
+            if (!await DownloadAsync(pin, package, hard).ConfigureAwait(false))
             {
                 return false;
             }
@@ -339,9 +342,10 @@ public sealed class ReferencePacks
 
     /// <summary>
     /// One GET to the flat-container URL built from the pin alone. Streams into <paramref name="path"/> while hashing,
-    /// stopping at the byte cap, and returns true only for a 200 whose SHA-512 equals the pin.
+    /// stopping at the byte cap, and returns true only for a 200 whose SHA-512 equals the pin. The request timeout and
+    /// <paramref name="hard"/> (the run's hard budget) both cancel it.
     /// </summary>
-    async Task<bool> DownloadAsync(PackPin pin, string path)
+    async Task<bool> DownloadAsync(PackPin pin, string path, CancellationToken hard)
     {
         var expected = Convert.FromBase64String(pin.Sha512);
         if (expected.Length != SHA512.HashSizeInBytes)
@@ -353,7 +357,8 @@ public sealed class ReferencePacks
         var version = pin.Version.ToLowerInvariant();
         var uri = new Uri($"https://{Host}/v3-flatcontainer/{id}/{version}/{id}.{version}.nupkg");
 
-        using var timeout = new CancellationTokenSource(_limits.RequestTimeout);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(hard);
+        timeout.CancelAfter(_limits.RequestTimeout);
         var token = timeout.Token;
         var ownHandler = _handler is null;
         var handler = _handler ?? new SocketsHttpHandler
