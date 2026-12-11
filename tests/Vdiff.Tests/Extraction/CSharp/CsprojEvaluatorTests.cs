@@ -380,6 +380,31 @@ public sealed class CsprojEvaluatorTests : IDisposable
     }
 
     [Fact]
+    public void Elements_nested_sixty_thousand_deep_neither_crash_the_evaluator_nor_count_as_its_value()
+    {
+        // Two files of about 420 KB, each under the cap on its own. Reading a property's text through its
+        // descendants would recurse once per level.
+        const int depth = 60_000;
+        var nested = string.Concat(Enumerable.Repeat("<a>", depth)) + "INNER" + string.Concat(Enumerable.Repeat("</a>", depth));
+        var props = "<Project>\n  <PropertyGroup>\n    <DefineConstants>FROM_PROPS" + nested + "</DefineConstants>\n  </PropertyGroup>\n</Project>\n";
+        var project = Sdk(Group("    <LangVersion>12" + nested + "</LangVersion>\n"));
+        Assert.True(Encoding.UTF8.GetByteCount(props) < CsprojEvaluator.MaxProjectBytes);
+        Assert.True(Encoding.UTF8.GetByteCount(project) < CsprojEvaluator.MaxProjectBytes);
+        Write("p/Directory.Build.props", props);
+
+        var result = Evaluate("p/P.csproj", project, "p/a.cs");
+
+        Assert.Null(result.FallbackReason);
+        Assert.Equal(["p/Directory.Build.props"], result.ImportedProps);
+        Assert.Equal(["p/a.cs"], result.CompileItems);
+        Assert.Equal("net10.0", result.TargetFramework);
+        Assert.Equal("12", result.LangVersion);
+        Assert.Contains("FROM_PROPS", result.Defines);
+        Assert.DoesNotContain("INNER", result.Defines);
+        Assert.DoesNotContain("FROM_PROPSINNER", result.Defines);
+    }
+
+    [Fact]
     public void A_project_with_more_glob_items_than_the_cap_is_reported_too_large()
     {
         var items = string.Concat(Enumerable.Range(0, CsprojEvaluator.MaxGlobItems + 1)
