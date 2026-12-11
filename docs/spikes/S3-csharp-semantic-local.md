@@ -3,8 +3,8 @@ spike: S3
 question: Can Roslyn, given only a .csproj evaluated without MSBuild and reference assemblies from pinned NuGet reference packs, give useful semantic C# extraction on the development laptop against a local clone?
 closes: O4
 gates: U4
-status: open (outcome recorded by plan 04-13)
-date: 2026-12-09
+status: closed
+date: 2026-12-10
 ---
 
 # Spike S3: Semantic C# extraction on the development laptop
@@ -59,7 +59,13 @@ Target-measured numbers stay in the private record under `VDIFF_PRIVATE_OUT`. Th
 
 ## Outcome
 
-Pending: recorded by plan 04-13.
+Semantic C# extraction did not run on the measured project because its project files use an
+unsupported import, so every file fell back to syntax-only. The default threshold stays until
+import support exists.
+
+Decision: the default `csharp.max_unresolved_share` is kept. The unresolved share could not be
+measured on this run, so there is no evidence for changing it. The figures, where there are
+any, are in the private record.
 
 ## Superseded test
 

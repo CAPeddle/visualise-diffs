@@ -21,7 +21,7 @@ roadmap) and have no counterpart in that file yet.
 
 - [ ] **SPK-01**: Spike S1 recorded — Mermaid `classDiagram` + `classDef` rendering in ADO PR comments/descriptions tested; renderer default and trailing member-tag format fixed (closes O3; gates U8, U9)
 - [x] **SPK-02**: Spike S2 recorded as ADR-001 — C++ tree-sitter packaging chosen (.NET binding vs Rust sidecar with `tree-sitter` 0.27 + `tree-sitter-cpp`) on package size, Linux install, speed, macro blanking (gates U3)
-- [ ] **SPK-03**: Spike S3 recorded — C# extraction runner decided (Roslyn against reference assemblies; reframed 2026-12-08 by O4: local semantic quality on the development laptop, see D-09; the runner choice moves to the Phase 9 trial) (gates U4, R26 runner)
+- [x] **SPK-03**: Spike S3 recorded — C# extraction runner decided (Roslyn against reference assemblies; reframed 2026-12-08 by O4: local semantic quality on the development laptop, see D-09; the runner choice moves to the Phase 9 trial) (gates U4, R26 runner)
 
 ### Model and harness
 
@@ -117,7 +117,7 @@ Phases are defined in `.planning/ROADMAP.md`. Each requirement maps to exactly o
 | R-07 | Phase 4 | Pending |
 | R-08 | Phase 4 | Pending |
 | R-09 | Phase 4 | Pending |
-| SPK-03 | Phase 4 | Pending |
+| SPK-03 | Phase 4 | Complete |
 | R-13 | Phase 5 | Pending |
 | R-14 | Phase 5 | Pending |
 | R-15 | Phase 5 | Pending |
