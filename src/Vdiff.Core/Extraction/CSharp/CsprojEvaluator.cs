@@ -101,6 +101,9 @@ public static class CsprojEvaluator
     /// <summary>The most glob items (an <c>Include</c> with a wildcard) one project may hold (T-04-23).</summary>
     public const int MaxGlobItems = 64;
 
+    /// <summary>The deepest nesting of <c>!</c> and parentheses a condition may have (T-04-18); a deeper one is outside the subset and reads as <c>unsupported-condition</c>, never a stack overflow.</summary>
+    public const int MaxConditionNesting = 64;
+
     /// <summary>The symbols every Debug build defines.</summary>
     static readonly string[] ConfigurationDefines = ["DEBUG", "TRACE"];
 
@@ -929,7 +932,8 @@ public static class CsprojEvaluator
     /// <summary>
     /// The condition grammar of the subset: <c>==</c> and <c>!=</c> between quoted strings (compared without case),
     /// <c>And</c>, <c>Or</c>, <c>!</c>, parentheses, <c>Exists('path')</c> and the literals <c>true</c> and <c>false</c>.
-    /// Anything else, including an operand that could not be expanded, makes the whole condition unsupported.
+    /// Anything else, including an operand that could not be expanded or a nesting of <c>!</c> and parentheses deeper than
+    /// <see cref="MaxConditionNesting"/>, makes the whole condition unsupported.
     /// </summary>
     sealed class ConditionParser
     {
@@ -953,6 +957,7 @@ public static class CsprojEvaluator
         readonly Func<string, string?> _expand;
         readonly Func<string, bool?> _exists;
         int _position;
+        int _depth;
 
         public ConditionParser(string condition, Func<string, string?> expand, Func<string, bool?> exists)
         {
@@ -1104,12 +1109,24 @@ public static class CsprojEvaluator
             return value;
         }
 
+        /// <summary>Enters one level of <c>!</c> or parentheses; past <see cref="MaxConditionNesting"/> the condition is outside the subset.</summary>
+        void Descend()
+        {
+            if (++_depth > MaxConditionNesting)
+            {
+                throw new UnsupportedException();
+            }
+        }
+
         bool Not()
         {
             if (Peek(Kind.Not))
             {
                 _position++;
-                return !Not();
+                Descend();
+                var inner = !Not();
+                _depth--;
+                return inner;
             }
 
             return Primary();
@@ -1120,8 +1137,10 @@ public static class CsprojEvaluator
             if (Peek(Kind.Open))
             {
                 _position++;
+                Descend();
                 var inner = Or();
                 Expect(Kind.Close);
+                _depth--;
                 return inner;
             }
 

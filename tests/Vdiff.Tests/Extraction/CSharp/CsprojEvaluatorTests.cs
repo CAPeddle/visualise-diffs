@@ -421,6 +421,33 @@ public sealed class CsprojEvaluatorTests : IDisposable
     }
 
     [Fact]
+    public void A_condition_nested_past_the_nesting_cap_is_unsupported_instead_of_overflowing_the_stack()
+    {
+        var nots = new string('!', 200_000) + "true";
+        var opens = new string('(', 100_000) + "true" + new string(')', 100_000);
+        string[] hostile = [nots, opens];
+        for (var i = 0; i < hostile.Length; i++)
+        {
+            var result = Evaluate($"h{i}/P.csproj", Sdk(Group("    <DefineConstants>NOT_REACHED</DefineConstants>\n", hostile[i])), $"h{i}/a.cs");
+
+            Assert.Equal("unsupported-condition", result.FallbackReason);
+            Assert.Equal("net10.0", result.TargetFramework);
+            Assert.Equal([$"h{i}/a.cs"], result.CompileItems);
+            Assert.DoesNotContain("NOT_REACHED", result.Defines);
+        }
+
+        // Control: many terms, each nested half the cap, are wide, not deep, so the condition still holds.
+        var open = new string('(', CsprojEvaluator.MaxConditionNesting / 2);
+        var close = new string(')', CsprojEvaluator.MaxConditionNesting / 2);
+        var wide = string.Join(" And ", Enumerable.Repeat($"{open}'a' == 'a'{close}", 100));
+
+        var control = Evaluate("c/P.csproj", Sdk(Group("    <DefineConstants>CONTROL</DefineConstants>\n", wide)), "c/a.cs");
+
+        Assert.Null(control.FallbackReason);
+        Assert.Contains("CONTROL", control.Defines);
+    }
+
+    [Fact]
     public void A_project_with_more_glob_items_than_the_cap_is_reported_too_large()
     {
         var items = string.Concat(Enumerable.Range(0, CsprojEvaluator.MaxGlobItems + 1)
