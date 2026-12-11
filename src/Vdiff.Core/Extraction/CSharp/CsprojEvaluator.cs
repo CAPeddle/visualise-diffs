@@ -514,7 +514,7 @@ public static class CsprojEvaluator
                     continue;
                 }
 
-                var (value, issue) = Expand(property.Value.Trim());
+                var (value, issue) = Expand(VcxprojReader.OwnText(property).Trim());
                 _properties[name] = issue == Issue.None ? value : null;
             }
         }

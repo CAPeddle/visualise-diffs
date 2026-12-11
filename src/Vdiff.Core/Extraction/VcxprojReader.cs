@@ -113,7 +113,7 @@ public static class VcxprojReader
     /// recursion, so a project of deeply nested elements (well under the size cap) would overflow the stack; an
     /// element that holds child elements is not a plain value in any case.
     /// </summary>
-    static string OwnText(XElement element) => string.Concat(element.Nodes().OfType<XText>().Select(t => t.Value));
+    internal static string OwnText(XElement element) => string.Concat(element.Nodes().OfType<XText>().Select(t => t.Value));
 
     static bool IsClrSupport(string value)
     {

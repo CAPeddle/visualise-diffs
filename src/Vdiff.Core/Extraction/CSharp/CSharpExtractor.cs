@@ -17,7 +17,8 @@ namespace Vdiff.Core.Extraction.CSharp;
 /// <c>.cs</c> file is in its compile items, its <c>.csproj</c> changed, or the <c>Directory.Build.props</c> it imports
 /// changed; every touched project is extracted whole, not only its changed files (D-01). A changed <c>.cs</c> file no
 /// project holds is extracted alone as <c>no-project</c>. Files the scope rules or a generated-code marker exclude
-/// stay in their project's compilation but give no file, type or member (research Pitfall 9), and a file in two
+/// stay in their project's compilation but give no file, type or member (research Pitfall 9); changed files the
+/// marker excludes are counted in a run note, and a file in two
 /// touched projects is output once, under the first by path, and compiled in both. The mode is decided per project from both
 /// sides before any file is parsed (research Pitfall 12), so a project can never read as resolved on one side and
 /// unresolved on the other. A project whose target framework's reference pack is in the local cache on both sides
@@ -177,6 +178,16 @@ public sealed class CSharpExtractor : IExtractor
         if (skipped > 0)
         {
             notes.Add(string.Create(CultureInfo.InvariantCulture, $"vdiff: {skipped} changed C# file(s) in test projects skipped (tests rule)\n"));
+        }
+
+        // Changed files only: an unchanged marker file in a touched project is not a change the PR made, and a
+        // renamed file counts once per path, as in the tests-rule count.
+        var marked = baseState.MarkerExcluded.Where(baseChanged.Contains)
+            .Union(headState.MarkerExcluded.Where(headChanged.Contains), StringComparer.Ordinal)
+            .Count();
+        if (marked > 0)
+        {
+            notes.Add(string.Create(CultureInfo.InvariantCulture, $"vdiff: {marked} changed C# file(s) excluded by a generated-code marker (generated rule)\n"));
         }
 
         if (degraded > 0)
@@ -374,6 +385,9 @@ public sealed class CSharpExtractor : IExtractor
 
         public HashSet<string> Owned { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>Paths the generated-code marker excluded on this side, changed or not.</summary>
+        public HashSet<string> MarkerExcluded { get; } = new(StringComparer.Ordinal);
+
         public List<ExtractedFile> Files { get; } = [];
 
         public List<ExtractedType> Types { get; } = [];
@@ -478,7 +492,7 @@ public sealed class CSharpExtractor : IExtractor
     static List<ParsedFile> ParseProject(SideState state, CsprojResult project)
     {
         var options = ParseOptions(project.Defines, project.LangVersion);
-        return [.. project.CompileItems.Select(path => Parse(state.Side, path, options, firstOwner: !state.Owned.Contains(path)))];
+        return [.. project.CompileItems.Select(path => Parse(state, state.Side, path, options, firstOwner: !state.Owned.Contains(path)))];
     }
 
     /// <summary>A project that is syntax-only from the start: the emitted files of its parsed compile items are output under the mode's reason.</summary>
@@ -546,7 +560,7 @@ public sealed class CSharpExtractor : IExtractor
         var changed = state.Side.Paths.ToHashSet(StringComparer.Ordinal);
         var parsed = project.CompileItems
             .Where(changed.Contains)
-            .Select(path => Parse(side, path, options, firstOwner: !state.Owned.Contains(path)))
+            .Select(path => Parse(state, side, path, options, firstOwner: !state.Owned.Contains(path)))
             .Where(f => f.Emit)
             .ToList();
 
@@ -569,7 +583,7 @@ public sealed class CSharpExtractor : IExtractor
         var noProject = new List<ExtractedType>();
         var noProjectOptions = ParseOptions(CsprojEvaluator.NoProjectDefines);
         AddSyntaxOnly(
-            [.. unowned.Where(p => !testSkipped.Contains(p)).Select(path => Parse(side, path, noProjectOptions, firstOwner: true)).Where(f => f.Emit)],
+            [.. unowned.Where(p => !testSkipped.Contains(p)).Select(path => Parse(state, side, path, noProjectOptions, firstOwner: true)).Where(f => f.Emit)],
             ProjectMode.SyntaxOnly(ReasonNoProject),
             null,
             state.Files,
@@ -596,7 +610,7 @@ public sealed class CSharpExtractor : IExtractor
         _ => NullableContextOptions.Disable,
     };
 
-    static ParsedFile Parse(ExtractionSide side, string path, CSharpParseOptions options, bool firstOwner)
+    static ParsedFile Parse(SideState state, ExtractionSide side, string path, CSharpParseOptions options, bool firstOwner)
     {
         var token = side.Budget.Hard;
         token.ThrowIfCancellationRequested();
@@ -606,7 +620,14 @@ public sealed class CSharpExtractor : IExtractor
         // The text is the one the offset table was built with, so a tree position is a table position.
         var tree = CSharpSyntaxTree.ParseText(SourceText.From(offsets.Text), options, path, token);
         var errorNodes = tree.GetDiagnostics(token).Count(d => d.Severity == DiagnosticSeverity.Error);
-        var suppressed = IsSuppressed(side, path, tree, token);
+        var cause = IsSuppressed(side, path, tree, token);
+        var suppressed = cause != Suppression.None;
+        if (cause == Suppression.Marker)
+        {
+            // Recorded before the walk, which can give up on hostile nesting.
+            state.MarkerExcluded.Add(path);
+        }
+
         var emit = firstOwner && !suppressed;
         try
         {
@@ -623,18 +644,18 @@ public sealed class CSharpExtractor : IExtractor
     /// Whether a file's output is suppressed (R-03, research Pitfall 9): a scope rule excludes its path (the scope's
     /// own decision, so the rules and the <c>exclude</c> globs live in one place), or, with the <c>generated</c> rule
     /// on, a comment before its first token holds <c>&lt;auto-generated</c> or <c>&lt;autogenerated</c>. Such a file is
-    /// still compiled with its project.
+    /// still compiled with its project. The result says which cause applied.
     /// </summary>
-    static bool IsSuppressed(ExtractionSide side, string path, SyntaxTree tree, CancellationToken token)
+    static Suppression IsSuppressed(ExtractionSide side, string path, SyntaxTree tree, CancellationToken token)
     {
         if (side.Scope.Decide(path).Rule is not null)
         {
-            return true;
+            return Suppression.ScopeRule;
         }
 
         if (!side.Config.DefaultExclusions.Generated)
         {
-            return false;
+            return Suppression.None;
         }
 
         foreach (var trivia in tree.GetRoot(token).GetFirstToken(includeZeroWidth: true).LeadingTrivia)
@@ -643,11 +664,19 @@ public sealed class CSharpExtractor : IExtractor
                 && (trivia.ToString().Contains("<auto-generated", StringComparison.OrdinalIgnoreCase)
                     || trivia.ToString().Contains("<autogenerated", StringComparison.OrdinalIgnoreCase)))
             {
-                return true;
+                return Suppression.Marker;
             }
         }
 
-        return false;
+        return Suppression.None;
+    }
+
+    /// <summary>Why a file's output is suppressed; the marker is counted in a run note, a scope rule is not (the pipeline counts it).</summary>
+    enum Suppression
+    {
+        None,
+        ScopeRule,
+        Marker,
     }
 
     /// <summary>
