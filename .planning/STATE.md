@@ -4,10 +4,10 @@ current_phase: 04
 current_phase_name: Extractors
 status: executing
 stopped_at: Completed 04-03-PLAN.md
-last_updated: "2026-12-11T13:38:13.364Z"
-last_activity: 2026-12-09
+last_updated: "2026-12-11T22:27:39.563Z"
+last_activity: 2026-12-11
 last_activity_desc: Phase 04 execution started
-state_head: 644aa8909844ce6fa2732623f65c8176f97d0fff
+state_head: 1d6645eeddb58b8b03d04e6771862031fdd22b28
 progress:
   total_phases: 9
   completed_phases: 2
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-11-24)
 Phase: 04 (Extractors) — EXECUTING
 Plan: 2 of 15
 Status: Ready to execute
-Last activity: 2026-12-11 - Completed quick task 261211-irk: csproj deep-nesting fix and generated-marker count
+Last activity: 2026-12-11 - Completed quick task 261211-ux9: phase 04 review criticals CR-01..03 and WR-03
 
 Progress: [██░░░░░░░░] 22%
 
@@ -161,6 +161,7 @@ None yet.
 | 261202-l5h | ADO probe pipeline for Phase 03 UAT tests 6, 8, 9 (posts nothing) | 2026-12-02 | 323ecd2 | [261202-l5h-ado-probe-pipeline-for-phase-03-uat-test](./quick/261202-l5h-ado-probe-pipeline-for-phase-03-uat-test/) |
 | 261207-ljp | Phase 03 UAT follow-ups: remove the ADO probe pipeline and its guard tests (Phase 9 roadmap criterion in 0108f4c) | 2026-12-07 | 7c12135 | [261207-ljp-phase-03-uat-follow-ups-phase-9-checkout](./quick/261207-ljp-phase-03-uat-follow-ups-phase-9-checkout/) |
 | 261211-irk | Fix csproj evaluator deep-nesting stack overflow and count auto-generated marker exclusions (phase 04 security audit) | 2026-12-11 | 644aa89 | [261211-irk-fix-csproj-evaluator-deep-nesting-stack-](./quick/261211-irk-fix-csproj-evaluator-deep-nesting-stack-/) |
+| 261211-ux9 | Fix phase 04 review criticals CR-01..03 and WR-03 (csproj evaluator bounds, pack restores inside the budget) | 2026-12-11 | 1d6645e | [261211-ux9-fix-phase-04-review-criticals-cr-01-03-a](./quick/261211-ux9-fix-phase-04-review-criticals-cr-01-03-a/) |
 
 ## Deferred Items
 
