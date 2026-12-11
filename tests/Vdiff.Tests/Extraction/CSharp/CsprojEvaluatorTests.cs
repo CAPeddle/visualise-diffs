@@ -405,10 +405,11 @@ public sealed class CsprojEvaluatorTests : IDisposable
     }
 
     [Fact]
-    public void A_target_framework_with_an_oversized_version_neither_throws_nor_loops_and_gets_no_framework_symbols()
+    public void A_target_framework_with_an_oversized_or_non_ascii_version_neither_throws_nor_loops_and_gets_no_framework_symbols()
     {
         // The first moniker overflows an int and the second would loop once per version, so the overflow comes first.
-        string[] monikers = ["net99999999999.0", "net900000000.0"];
+        // The third uses Arabic-Indic digits, which a bare \d matches and int.Parse rejects.
+        string[] monikers = ["net99999999999.0", "net900000000.0", "net١٠.٠"];
         for (var folder = 0; folder < monikers.Length; folder++)
         {
             var result = Evaluate($"f{folder}/P.csproj", Sdk(framework: monikers[folder]), $"f{folder}/a.cs");

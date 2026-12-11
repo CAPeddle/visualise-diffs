@@ -209,7 +209,7 @@ public static class CsprojEvaluator
         return m < major || (m == major && n <= minor);
     }
 
-    static readonly Regex DottedMoniker = new(@"^(?<family>netcoreapp|netstandard|net)(?<major>\d{1,2})\.(?<minor>\d{1,2})$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
+    static readonly Regex DottedMoniker = new(@"^(?<family>netcoreapp|netstandard|net)(?<major>[0-9]{1,2})\.(?<minor>[0-9]{1,2})$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
     static readonly Regex FrameworkMoniker = new(@"^net(?<digits>\d{2,3})$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
