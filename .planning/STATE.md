@@ -1,43 +1,43 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 04
-current_phase_name: Extractors
-status: executing
-stopped_at: Completed 04-03-PLAN.md
-last_updated: "2026-12-11T22:27:39.563Z"
-last_activity: 2026-12-11
-last_activity_desc: Phase 04 execution started
-state_head: 1d6645eeddb58b8b03d04e6771862031fdd22b28
+current_phase: 3
+current_phase_name: Git Layer
+status: verifying
+stopped_at: Phase 4 complete, ready to verify Phase 3
+last_updated: "2026-12-12T20:39:10.509Z"
+last_activity: 2026-12-12
+last_activity_desc: Phase 4 complete, transitioned to Phase 3
+state_head: 576106748f88fd45dc93006825e7af7004514263
 progress:
   total_phases: 9
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 60
-  completed_plans: 46
-  percent: 22
+  completed_plans: 60
+  percent: 33
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-24)
+See: .planning/PROJECT.md (updated 2026-12-12)
 
 **Core value:** A reviewer understands a PR's structural change (which types, members and edges changed shape) from the diagram, without reading every file.
-**Current focus:** Phase 04 — Extractors
+**Current focus:** Phase 3 — Git Layer (verification open); Phase 5 — Differ is next to plan
 
 ## Current Position
 
-Phase: 04 (Extractors) — EXECUTING
-Plan: 2 of 15
-Status: Ready to execute
-Last activity: 2026-12-11 - Completed quick task 261211-ux9: phase 04 review criticals CR-01..03 and WR-03
+Phase: 3 — Git Layer
+Plan: 14
+Status: Phase complete — ready for verification
+Last activity: 2026-12-12 — Phase 4 complete, transitioned to Phase 3
 
-Progress: [██░░░░░░░░] 22%
+Progress: [███░░░░░░░] 33%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 31
+- Total plans completed: 46
 - Average duration: - min
 - Total execution time: 0.0 hours
 
@@ -47,6 +47,7 @@ Progress: [██░░░░░░░░] 22%
 |-------|-------|-------|----------|
 | 01 | 18 | - | - |
 | 02 | 13 | - | - |
+| 4 | 15 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -137,6 +138,7 @@ Recent decisions affecting current work:
 - [Phase 02]: 02-10: csharp and cross-stack fixtures committed with hand-written goldens; all ten outputs pending/RED; Foo<> label, managed-wrapper stereotype and package class line pass the pinned mermaid-cli with no format change
 - [Phase 02]: ACC-01 tracked Partial (not Complete) until Phase 7 per D-10; Phase 2 SUMMARYs record it as requirements-advanced
 - [Phase 04]: 04-03: S3 record at docs/spikes/S3-csharp-semantic-local.md; hygiene guard is mechanical (no percent sign, no 40-hex run), names left to the private public-diff guard; SPK-03 stays unticked until 04-13
+- [Phase 04]: Closed 2026-12-12 on owner UAT (4/4): private 95% member check basis accepted, S3 closed on absent evidence, R-03 concurrency accepted without a concurrent test, judgment-tier prohibitions read as honoured
 
 ### Pending Todos
 
@@ -144,7 +146,14 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 4] SPK-03 (S3) reframed 2026-12-08 (O4 decided): the C# first pass runs on the development laptop against a local clone; the record is docs/spikes/S3-csharp-semantic-local.md and its outcome is recorded by plan 04-13. The runner question moves to the Phase 9 trial.
+- [Phase 4] SPK-03 (S3) closed, owner-accepted 2026-12-12 on absent evidence: semantic C# did not run on the measured project, so the unresolved-share default stays. Re-measure once W1 is fixed. The runner question moves to the Phase 9 trial.
+- [Phase 4] W1 (04-VERIFICATION.md): any project `Import` makes `CsprojEvaluator` return `unsupported-import`, so semantic C# is unreachable on legacy projects and on the real target. Accept the standard SDK and legacy import forms before the Phase 9 trial.
+- [Phase 4] W2: member `modifiers` is always `[]` (`ModelBuilder.BuildMembers`), but the README and `ModelDiffer` rely on it. Fix before the Phase 5 goldens depend on it, or reword the README.
+- [Phase 4] W3 (review WR-02): a C# base edge `to` can name no type when one plain id repeats across files (`id#path`). Latent until Phase 5 reads `EdgeModel.To`.
+- [Phase 4] W4: C++ constructors are emitted as kind `method`; the schema enum and the C# extractor use `constructor`.
+- [Phase 4] W6/W7: private fixture shapes extract-class and cross-stack (C++ side) picked commits with no C++ types; re-pick before Phase 9. NuGet reachability from the target organisation is unverified (Phase 9).
+- [Phase 4] Deferred review findings WR-01, WR-04, IN-01..IN-05 are in 04-REVIEW-DISPOSITION.md; 8 security items deferred with reasons in 04-SECURITY.md.
+- [Phase 3] Verification is stale and human_needed: 03-UAT.md is partial (tests 7 and 10 blocked, issues open) and covered files changed after the verifier ran. `/gsd-execute-phase 03` regenerates the report.
 - [Phase 8] SPK-01 (S1) is prepared but not run: `docs/spikes/S1-mermaid-in-ado-pr.md` is "ready to run (manual)" and needs the PO or an agent in the target organisation. It has no code dependency and can run any time; it must be recorded before Phase 7 closes, and it gates the PR-thread renderer default in Phase 8. It does not gate local Mermaid rendering.
 - [Phase 1] Off-Windows test portability (backlog 999.1): the two fsmonitor tests cannot run their hook on Linux or macOS, so C47 is unverified on the default Ubuntu runner; fix before a Linux CI leg is added. GitObjectReaderTests.SamePath fails on macOS (/var link). Code fixes landed in 02-04; not yet run on Linux or macOS.
 - [Phase 1] Open code-review advisories carried forward (01-REVIEW-DISPOSITION.md): WR-01..WR-06 (WR-03 asks for a repository test of the protected verdict, checked by hand in UAT test 11; WR-02 the I/O error branch prints the held path) and IN-01..IN-08.
@@ -173,6 +182,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T09:16:04.346Z
-Stopped at: Completed 04-03-PLAN.md
+Last session: 2026-12-12T20:45:00Z
+Stopped at: Phase 4 complete, ready to verify Phase 3
 Resume file: None

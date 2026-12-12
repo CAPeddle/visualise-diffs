@@ -43,7 +43,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Offline Tracer** - Run `vdiff` offline against a local git repository, commit to commit, and write C++ model, diff, Mermaid and HTML outputs (completed 2026-11-19)
 - [x] **Phase 2: Model Contract and Fixture Harness** - Fix `vdiff-model/v1` and a golden-fixture harness with five synthetic fixtures (completed 2026-11-24)
 - [ ] **Phase 3: Git Layer** - Resolve head and merge-base from PR variables, list changes, skip draft and fork PRs
-- [ ] **Phase 4: Extractors** - Extract C++ (tree-sitter), C# (Roslyn) and C++/CLI (scanner) into the model with honest mode labels, and record the C# runner decision (S3 reframed 2026-12-08)
+- [x] **Phase 4: Extractors** - Extract C++ (tree-sitter), C# (Roslyn) and C++/CLI (scanner) into the model with honest mode labels, and record the C# runner decision (S3 reframed 2026-12-08) (completed 2026-12-12)
 - [ ] **Phase 5: Differ** - Turn two models into tagged type, member and edge states with scored rename matching
 - [ ] **Phase 6: Node Selector** - Pick changed types plus greyed 1-hop neighbours under the 25-node cap, or degrade to text
 - [ ] **Phase 7: Renderers** - Render Mermaid, PNG and the offline HTML report
@@ -211,7 +211,7 @@ Plans:
   3. In the cross-stack fixture the scanner places the C++/CLI wrapper type in its own "managed wrapper" lane (the managed-type declarations and `gcroot<>` members listed in R-08).
   4. Every target-specific setting (include/exclude globs, C# projects, macros to blank) is read from `.visualise-diffs.yml`, and the default exclusions (tests opt-in, `*.Designer.cs`, generated files, build output, vendored and `dist/` trees) apply unless the config overrides them.
   5. Every language and file is labelled `semantic`, `syntax-only` or `scanner`; each fallback has a stated reason; files that could not be modelled are listed; C++ is always `syntax-only`; no partial extraction is presented as complete.
-**Plans**: 15/15 plans executed in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
+**Plans**: 15/15 plans complete in 8 waves. The expected three parallel plans became fifteen: the units share the pipeline, model builder, schema README and config files, so they cannot run as one parallel wave, and each plan is kept to two or three tasks and inside the context budget. 04-14 and 04-15 were split out of 04-04 and 04-07 at revision and kept the next free numbers, so they are listed under the wave they run in.
 
 Plans:
 **Wave 1**
@@ -322,7 +322,7 @@ target organisation is available; it must be recorded before Phase 7 closes. S3 
 | 1. Offline Tracer | 18/18 | Complete    | 2026-11-19 |
 | 2. Model Contract and Fixture Harness | 13/13 | Complete    | 2026-11-24 |
 | 3. Git Layer | 14/14 | In Progress | - |
-| 4. Extractors | 15/15 | In Progress | - |
+| 4. Extractors | 15/15 | Complete    | 2026-12-12 |
 | 5. Differ | 0/TBD | Not started | - |
 | 6. Node Selector | 0/TBD | Not started | - |
 | 7. Renderers | 0/TBD | Not started | - |

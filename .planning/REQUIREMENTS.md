@@ -31,17 +31,17 @@ roadmap) and have no counterpart in that file yet.
 ### Inputs and scope
 
 - [x] **R-01**: Resolve head and base (merge-base) from ADO PR variables and extract a full model of both commits
-- [ ] **R-02**: Read every target-specific setting from `.visualise-diffs.yml`
-- [ ] **R-03**: Apply overridable default exclusions (tests opt-in, `*.Designer.cs`, generated, build output, vendored/`dist/`)
+- [x] **R-02**: Read every target-specific setting from `.visualise-diffs.yml`
+- [x] **R-03**: Apply overridable default exclusions (tests opt-in, `*.Designer.cs`, generated, build output, vendored/`dist/`)
 - [x] **R-04**: Skip draft and fork PRs; no thread, exit 0
 
 ### Extraction
 
-- [ ] **R-05**: C++ syntax-only with tree-sitter, with length-preserving blanking of configured macros
-- [ ] **R-06**: C# file list from `.csproj` (SDK-style and legacy); semantic extraction with Roslyn from project file + reference assemblies, no MSBuild/VS
-- [ ] **R-07**: Syntax-only C# fallback when references are insufficient, reporting unresolved count and reason
-- [ ] **R-08**: C++/CLI header scanner (`ref class`, `value class`, `interface class`, `enum class`, `gcroot<>`) into a "managed wrapper" lane
-- [ ] **R-09**: Mode label per language and file (`semantic`/`syntax-only`/`scanner`), fallback reasons, unmodelled files listed; never present partial as complete
+- [x] **R-05**: C++ syntax-only with tree-sitter, with length-preserving blanking of configured macros
+- [x] **R-06**: C# file list from `.csproj` (SDK-style and legacy); semantic extraction with Roslyn from project file + reference assemblies, no MSBuild/VS
+- [x] **R-07**: Syntax-only C# fallback when references are insufficient, reporting unresolved count and reason
+- [x] **R-08**: C++/CLI header scanner (`ref class`, `value class`, `interface class`, `enum class`, `gcroot<>`) into a "managed wrapper" lane
+- [x] **R-09**: Mode label per language and file (`semantic`/`syntax-only`/`scanner`), fallback reasons, unmodelled files listed; never present partial as complete
 
 ### Diff
 
@@ -110,13 +110,13 @@ Phases are defined in `.planning/ROADMAP.md`. Each requirement maps to exactly o
 | ACC-02 | Phase 2 | Complete |
 | R-01 | Phase 3 | Complete |
 | R-04 | Phase 3 | Complete |
-| R-02 | Phase 4 | Pending |
-| R-03 | Phase 4 | Pending |
-| R-05 | Phase 4 | Pending |
-| R-06 | Phase 4 | Pending |
-| R-07 | Phase 4 | Pending |
-| R-08 | Phase 4 | Pending |
-| R-09 | Phase 4 | Pending |
+| R-02 | Phase 4 | Complete |
+| R-03 | Phase 4 | Complete |
+| R-05 | Phase 4 | Complete |
+| R-06 | Phase 4 | Complete |
+| R-07 | Phase 4 | Complete |
+| R-08 | Phase 4 | Complete |
+| R-09 | Phase 4 | Complete |
 | SPK-03 | Phase 4 | Complete |
 | R-13 | Phase 5 | Pending |
 | R-14 | Phase 5 | Pending |
