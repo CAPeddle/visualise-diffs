@@ -3,7 +3,7 @@ status: partial
 phase: 03-git-layer
 source: [03-VERIFICATION.md]
 started: 2026-11-29T20:43:46Z
-updated: 2026-12-04T11:40:38.764Z
+updated: 2026-12-12T22:35:11Z
 ---
 
 ## Current Test
@@ -97,12 +97,20 @@ expected: The private public-repo guard on the commit diff reports clean.
 result: pass
 evidence: "Orchestrator ran check-public-diff.sh over ee774e3..a4b4633 on 2026-12-01: 'clean: no target names in diff'. Each 03-14 executor commit was also guarded --cached before commit."
 
+### 17. RE-CONFIRM (Phase 4 changed the evidence base for owner-accepted prohibitions 03-09 #1 and 03-01 #2; UAT tests 5 and 2). (a) The UAT test 5 evidence 'No other HTTP client in src' no longer holds: Phase 4's ReferencePacks (src/Vdiff.Core/Extraction/CSharp/ReferencePacks.cs:358-377) issues GET requests to the fixed host api.nuget.org for pinned reference packs. The prohibition as worded concerns Azure DevOps and still holds (the only Azure DevOps call site is AdoPullRequestClient.cs:79, GET, fork returns earlier), and ReferencePacks sends no credential (class comment :31; the job token is removed from the environment before any other code runs, CliApp.cs:131-132). (b) The UAT test 2 evidence 'every git argv is read-only' still holds, but ReferencePacks writes a cache (CreateDirectory/Move/WriteAllBytes, :314-506) under VDIFF_REFPACK_CACHE or the user's profile, and nothing refuses an operator-set cache path inside the analysed repository. The cache holds public reference assemblies, not target source.
+expected: Owner confirms that the nuget.org fetch is outside prohibition 03-09 #1 (Azure DevOps only) and that an operator-chosen cache inside the analysed repository is an accepted operator risk, or asks for a containment check like --out's. Phase 4's own security review (04-SECURITY.md) lists the cache row; this item only re-opens the Phase 3 wording.
+result: [pending]
+
+### 18. CONFIRM SUPERSESSION of a literal plan clause: 03-07 truth 2 says 'the existing unprefixed codes non-utf8-path, parse-timeout and parse-error are unchanged'. Phase 4 plan 04-14 (999.2) deliberately side-codes parse-timeout and parse-error (ExclusionReasons.cs, Exclusions.CodeFor, TracerPipeline.ExcludeParseFailures); only non-utf8-path stays unprefixed.
+expected: Owner confirms the change is the follow-up the owner deferred on 2026-11-30 (03-UAT.md Deferred Follow-Ups, test 4, target Phase 4 or 5) and accepts the new wording. If accepted, record it as an override on this must-have: must_have 'the existing unprefixed codes non-utf8-path, parse-timeout and parse-error are unchanged', reason 'superseded by 999.2 (04-14)', accepted_by and accepted_at set by the owner.
+result: [pending]
+
 ## Summary
 
-total: 16
+total: 18
 passed: 10
 issues: 4
-pending: 0
+pending: 2
 skipped: 0
 blocked: 2
 
