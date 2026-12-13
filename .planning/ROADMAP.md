@@ -307,6 +307,7 @@ Plans:
   4. A trial on the target PR pipeline, run by the PO or an agent in the target organisation, shows that over 10 consecutive PR runs none extends the PR build's wall-clock and the P90 job time is under 5 minutes. The result is recorded here without target identifiers.
   5. The job runs `vdiff --pr` only when `Build.Reason` is `PullRequest`, so a hand-queued run without PR variables neither fails nor posts (carried from Phase 3 SC3, owner decision 2026-11-26).
   6. The job checks out with full history (`- checkout: self` with `fetchDepth: 0`), or fetches the target branch explicitly, so the merge commit's parents and `origin/<target>` exist on the agent, and a template test asserts it. A depth-1 checkout leaves a shallow clone in which vdiff exits 1 with the no-target-tip message (Phase 3 UAT test 9, gap G-03-9 in `.planning/phases/03-git-layer/03-UAT.md`; owner decision 2026-12-07).
+  7. In the trial, a draft PR and a fork PR each exit 0 with `skip.json` and post no thread, and the job maps the job token into the vdiff step's environment as `SYSTEM_ACCESSTOKEN`, without which PR mode exits 1 with the missing-token message (Phase 3 UAT test 7; owner decision 2026-12-13).
 **Plans**: TBD
 
 ## Progress
@@ -354,3 +355,11 @@ target organisation is available; it must be recorded before Phase 7 closes. S3 
 **Deferred at:** 2026-12-02 during /gsd-verify-work 03 session completion
 **Follow-ups:**
 - [ ] Test 13: WR-02: TreeExporter.cs:521-547 turns any IOException (disk full, sharing violation) into a path-invalid-on-os skip and exits 0. Matches 03-05 truth 2 as written. Let disk-full fail the run in a later hardening pass. (deferred 2026-11-30)
+
+### Phase 999.4: Follow-up — Phase 03 deferred UAT follow-up: Test 17 (BACKLOG)
+
+**Goal:** Resolve the UAT checkpoint deferred during Phase 03 verification
+**Source phase:** 03
+**Deferred at:** 2026-12-13 during /gsd-verify-work 03 session completion
+**Follow-ups:**
+- [ ] Test 17: The reference-pack cache root (VDIFF_REFPACK_CACHE, ReferencePacks.cs:178-190) is the only write root not checked by FindRefusal (CliApp.cs:394-410), and a relative value resolves against the working directory, normally the checked-out repository in a pipeline. Refuse a relative cache path and one inside the analysed repository or a protected directory, using the same judge as --out. (deferred 2026-12-13)
