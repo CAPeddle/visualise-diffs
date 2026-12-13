@@ -27,14 +27,14 @@ traceability; where they differ, `docs/requirements/requirements.md` wins.
 - ✓ Byte-identical output for identical inputs (R23) — Phase 2
 - ✓ All target-specific settings come from `.visualise-diffs.yml`, read from the base tree only (R2), with overridable default exclusions (R3) — Phase 4 (verified 2026-12-12)
 - ✓ C++ extracted syntax-only with tree-sitter, with length-preserving macro blanking (R5) — Phase 4; the private member check was accepted by the owner in UAT
+- ✓ Head and merge-base resolved from ADO PR variables, both trees exported read-only for a whole-repository model (R1) — Phase 3 (verified 2026-12-13); the shallow-checkout case needs a full-history checkout in the Phase 9 job (criterion 6)
+- ✓ Draft and fork PRs skipped with no thread and exit 0 (R4) — Phase 3; proven against a local fake and the real REST body (2026-12-04 probe), the live draft and fork run is Phase 9 criterion 7
 - ✓ C# file list from `.csproj` and semantic extraction with Roslyn against reference packs, falling back to syntax-only with a count and a reason (R6, R7) — Phase 4; semantic mode is proven on synthetic projects only, because any project `Import` forces syntax-only (verifier warning W1)
 - ✓ C++/CLI extracted by a header scanner into a "managed wrapper" lane (R8) — Phase 4
 - ✓ Every file and language labelled `semantic` / `syntax-only` / `scanner`, fallbacks explained, unmodelled files listed (R9) — Phase 4
 
 ### Active
 
-- [ ] Resolve head and merge-base from ADO PR variables; extract a whole-repo model of both (R1)
-- [ ] Skip draft and fork PRs (R4)
 - [ ] Type/member/edge diff states including `body-changed` and scored rename matching (R13, R14)
 - [ ] Package-pin change shown as one node (R15)
 - [ ] Node selection: changed types + greyed 1-hop neighbours, cap 25 including neighbours, overflow summary, text degrade (R18, R19)
@@ -111,11 +111,12 @@ traceability; where they differ, `docs/requirements/requirements.md` wins.
 | --out and -LogPath held by directory handle and written by final path on Windows; Linux and macOS bounded by statement (plans 01-16 to 01-18) | Close the check-to-write swap window the PO scoped (G-01-1) | ✓ Good — verified end to end in UAT 2026-11-19; subst, mapped drives and 8.3 names stay accepted (AR-04) |
 | v1 schemas frozen with SHA-256 pins (owner approval 2026-11-21) | Later phases build on one fixed contract | ✓ Good — Phase 2 |
 | Expected-failure ratchet over five synthetic fixtures | Each stage can be turned from red to green | ✓ Good — ten outputs RED by design; diff due Phase 5, summary due Phase 7 |
-| Git only establishes what to compare; extraction runs on two checked-out trees (owner, 2026-11-23) | Avoids partial-clone false `added` types | — Pending Phase 3 |
+| Git only establishes what to compare; extraction runs on two checked-out trees (owner, 2026-11-23) | Avoids partial-clone false `added` types | ✓ Good — Phase 3 (blob:none and tree:0 partial-clone tests) |
 | Phase 2 closed on owner acceptance (2026-11-24) | No Azure DevOps organisation connected; private fixtures provisional | — Pending: pipeline run and reviewed private fixtures |
 | S3 (SPK-03) closed on absent evidence (owner, UAT 2026-12-12) | Semantic C# did not run on the measured project (unsupported import), so the unresolved-share default stays | — Pending: import support (W1) and a re-measure before the Phase 9 trial |
 | R-03 scope decision accepted as concurrency-safe without a concurrent test (owner, UAT 2026-12-12) | Code reading shows a pure function of path and base-tree config: static readonly arrays, a matcher per instance | ✓ Accepted |
 | Phase 4 closed on owner UAT, 4 of 4 items accepted (2026-12-12) | Synthetic criteria verified by tests; private and judgment items need the owner | ✓ Good — W1 to W7 carried in STATE.md |
+| Phase 3 closed on owner UAT after re-verification (2026-12-13) | Live Azure DevOps checks (draft/fork run, checkout depth, timing) need a connected organisation | — Pending: Phase 9 criteria 4, 6 and 7; backlog 999.4 (reference-pack cache containment) |
 
 ## Evolution
 
@@ -135,4 +136,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-12 after Phase 4*
+*Last updated: 2026-12-13 after Phase 3*

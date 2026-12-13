@@ -42,7 +42,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Offline Tracer** - Run `vdiff` offline against a local git repository, commit to commit, and write C++ model, diff, Mermaid and HTML outputs (completed 2026-11-19)
 - [x] **Phase 2: Model Contract and Fixture Harness** - Fix `vdiff-model/v1` and a golden-fixture harness with five synthetic fixtures (completed 2026-11-24)
-- [ ] **Phase 3: Git Layer** - Resolve head and merge-base from PR variables, list changes, skip draft and fork PRs
+- [x] **Phase 3: Git Layer** - Resolve head and merge-base from PR variables, list changes, skip draft and fork PRs (completed 2026-12-13)
 - [x] **Phase 4: Extractors** - Extract C++ (tree-sitter), C# (Roslyn) and C++/CLI (scanner) into the model with honest mode labels, and record the C# runner decision (S3 reframed 2026-12-08) (completed 2026-12-12)
 - [ ] **Phase 5: Differ** - Turn two models into tagged type, member and edge states with scored rename matching
 - [ ] **Phase 6: Node Selector** - Pick changed types plus greyed 1-hop neighbours under the 25-node cap, or degrade to text
@@ -166,7 +166,7 @@ Plans:
   2. The tool lists changed files, finds rename pairs with a similarity score, and maps diff hunks to source spans; unit tests on a scripted repo pass.
   3. A draft PR and a PR from a fork are each skipped: no thread is posted and the run exits 0. This holds for PR-triggered builds that carry the PR variables. A pipeline run queued by hand without them exits 1 here; Phase 9 runs the step only when `Build.Reason` is `PullRequest` (owner decision 2026-11-26).
 **Input from Phase 2 UAT (2026-11-23)**: an offline run of the Phase 1 tracer on three merged PRs of a private target clone showed that reading the base side from git objects fails silently on a partial (`blob:none`) clone: base files come back `object-missing`, and their types then show as `added` instead of `modified`. Product-owner direction: git only establishes what to compare (branch against target branch); extraction runs on the code of the branch and of the target, two checked-out trees, and a compare step highlights the differences. Criterion 1 above already takes this route. A file that cannot be read on one side must never turn its types into `added`. The pipeline checkout must also fetch enough history for the merge-base (Azure DevOps fetches shallow by default).
-**Plans**: 14/14 plans executed: 9 in 5 waves (03-02 has a blocking contract-review checkpoint), plus 4 gap-closure plans from 03-UAT.md in 3 waves; 1 gap-closure plan (03-14) from code review WR-06
+**Plans**: 14/14 plans complete: 9 in 5 waves (03-02 has a blocking contract-review checkpoint), plus 4 gap-closure plans from 03-UAT.md in 3 waves; 1 gap-closure plan (03-14) from code review WR-06
 
 Plans:
 **Wave 1**
@@ -322,7 +322,7 @@ target organisation is available; it must be recorded before Phase 7 closes. S3 
 |-------|----------------|--------|-----------|
 | 1. Offline Tracer | 18/18 | Complete    | 2026-11-19 |
 | 2. Model Contract and Fixture Harness | 13/13 | Complete    | 2026-11-24 |
-| 3. Git Layer | 14/14 | In Progress | - |
+| 3. Git Layer | 14/14 | Complete    | 2026-12-13 |
 | 4. Extractors | 15/15 | Complete    | 2026-12-12 |
 | 5. Differ | 0/TBD | Not started | - |
 | 6. Node Selector | 0/TBD | Not started | - |
