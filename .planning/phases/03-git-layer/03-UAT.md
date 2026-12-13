@@ -1,9 +1,9 @@
 ---
-status: partial
+status: complete
 phase: 03-git-layer
 source: [03-VERIFICATION.md]
 started: 2026-11-29T20:43:46Z
-updated: 2026-12-12T22:35:11Z
+updated: 2026-12-13T21:48:28.918Z
 ---
 
 ## Current Test
@@ -30,12 +30,13 @@ evidence: "Fable 5.2 evaluation 2026-11-30 at 7c700f6. No fetch/pull/clone/ls-re
 ### 4. UNVERIFIED-PROHIBITION (human review recommended), 03-07: 'MUST NOT report a type as added or removed because its file could not be read on one side'. Non-authoritative verdict: upheld for the side-coded export reasons. Evidence: Exclusions.Build and the 11 UnreadableSideTests. Known residual disclosed in 03-07 SUMMARY: the sidecar's own parse-timeout and parse-error entries stay one-sided, so a type in a file the sidecar gives up on can still read as added or removed.
 expected: Owner confirms the residual is acceptable until a later phase.
 result: pass
-note: "Owner-accepted 2026-11-30 (option a). Fable 5.2 verified the export-reason exclusion (Exclusions.cs:31-79, TracerPipeline.cs:74-105; UnreadableSideTests 11/11). Accepted residual: sidecar parse-timeout/parse-error entries are added per side after the exclusion (ModelBuilder.cs:34-39), so a type in a file the sidecar gives up on at one commit can still read as added or removed. Tracked under Deferred Follow-Ups for Phase 4 or 5."
+note: "Owner-accepted 2026-11-30 (option a). Fable 5.2 verified the export-reason exclusion (Exclusions.cs:31-79, TracerPipeline.cs:74-105; UnreadableSideTests 11/11). Accepted residual: sidecar parse-timeout/parse-error entries are added per side after the exclusion (ModelBuilder.cs:34-39), so a type in a file the sidecar gives up on at one commit can still read as added or removed. Tracked under Deferred Follow-Ups for Phase 4 or 5. Closed 2026-12-13: Phase 4 plan 04-14 (backlog 999.2) side-codes parse-timeout and parse-error and excludes the path from both models; see test 18."
 
 ### 5. UNVERIFIED-PROHIBITION (human review recommended), 03-09: 'MUST NOT send any request to Azure DevOps other than the one read-only GET, and MUST NOT post, update or delete anything'. Non-authoritative verdict: upheld. Evidence: HttpMethod.Get is the only HTTP method in src; DraftLookupTests.The_lookup_is_one_read_only_get_with_the_bearer_token_and_no_body and A_fork_pull_request_makes_no_request_at_all_even_when_the_script_says_draft.
 expected: Owner confirms.
 result: pass
 evidence: "Fable 5.2 evaluation 2026-11-30 at 7c700f6. Single HttpRequestMessage with HttpMethod.Get (AdoPullRequestClient.cs:79), one SendAsync (:84), no retry, no body, AllowAutoRedirect=false (:46); only call site CliApp.cs:162, fork returns earlier (:147-150). No other HTTP client in src. DraftLookupTests 36/36."
+note: "2026-12-13: the phrase 'No other HTTP client in src' is out of date since Phase 4 added the reference-pack restore (ReferencePacks.cs). The Azure DevOps prohibition still holds; see test 17."
 
 ### 6. UNVERIFIED-PROHIBITION (human review recommended), 03-09: 'MUST NOT treat an unreadable or malformed draft state as not-draft'. Non-authoritative verdict: upheld, with the D-22 carve-out that an absent isDraft key is not a draft. Evidence: AdoPullRequestClient.Parse (non-boolean isDraft throws), the 20-case matrix A_lookup_that_cannot_be_read_exits_one_with_a_fixed_message_and_writes_nothing.
 expected: Owner confirms, and confirms the D-22 absent-key rule against the real response body (next item).
@@ -44,9 +45,8 @@ evidence: "Code half verified by Fable 5.2 (2026-11-30): non-boolean isDraft thr
 
 ### 7. Draft and fork detection against a real Azure DevOps organisation (03-VALIDATION manual row 1). Open a draft PR and a fork PR; queue the draft PR's build validation by hand from the PR; queue the pipeline by hand for the draft PR's branch.
 expected: Draft and fork runs exit 0 with skip.json and no thread. The by-hand build validation exits 0 with skip.json. The by-hand pipeline run has no PR variables and exits 1 with the not-a-pull-request-build message and posts nothing; SC3 holds for that shape only once Phase 9 gates on Build.Reason.
-result: blocked
-blocked_by: third-party
-reason: "Needs a real Azure DevOps organisation with a draft PR and a fork PR. Local fakes cover the paths (PrSkipTests, DraftLookupTests, PrContextTests). The 2026-12-04 probe ran no vdiff and no fork PR, so this waits for the Phase 9 trial."
+result: skipped
+reason: "Deferred follow-up: needs a connected Azure DevOps organisation with a draft PR and a fork PR. Local fakes cover the paths (PrSkipTests, DraftLookupTests, PrContextTests). Carried to the Phase 9 trial as success criterion 7 (owner decision 2026-12-13)."
 
 ### 8. Real REST body for D-22 and the token scope. In the real pull-request GET response, check whether isDraft is present for a draft PR and absent or false for a non-draft PR; confirm the job token can read it.
 expected: A draft PR returns isDraft true. If a draft PR's body ever lacks the key, D-22's absent-means-not-draft rule would run the analysis on a draft and must be revisited.
@@ -55,15 +55,14 @@ evidence: "ADO probe 2026-12-04 (quick task 261202-l5h). HTTP status 200 with th
 
 ### 9. Merge-commit parent order and origin ref (03-VALIDATION manual row 2, 03-08 assumption A2). In the job log of the first connected run record git log -1 --format=%P of Build.SourceVersion and git branch -r.
 expected: Build.SourceVersion has two parents with the PR source commit second (D-17), and refs/remotes/origin/<target> exists on the agent. If the parent order differs, D-17 silently uses the origin fallback; if origin/<target> is also absent the run exits 1 with the no-target-tip message.
-result: issue
-reported: "ADO probe 2026-12-04 (quick task 261202-l5h). On the existing pipeline's default checkout (fetchDepth 1): shallow repository: true; git log -1 --format=%P and rev-list --parents print no parents; parent objects present: no / no; origin ref for the target: no. The raw commit header still lists the source commit second (D-17 order holds), but vdiff on that checkout would exit 1 with the no-target-tip message. Re-run with checkout: self, fetchDepth: 0: shallow: false; both parents listed and present: yes / yes; second parent equals source commit: yes; origin ref for the target: yes. Fix belongs to Phase 9: the vdiff job must check out with fetchDepth 0 (or fetch the target branch explicitly)."
-severity: major
+result: skipped
+reason: "Deferred follow-up: not a Phase 3 code defect. The pipeline job must check out with full history; recorded as Phase 9 success criterion 6 (owner decision 2026-12-13)."
+probe: "ADO probe 2026-12-04 (quick task 261202-l5h). On the existing pipeline's default checkout (fetchDepth 1): shallow repository: true; git log -1 --format=%P and rev-list --parents print no parents; parent objects present: no / no; origin ref for the target: no. The raw commit header still lists the source commit second (D-17 order holds), but vdiff on that checkout would exit 1 with the no-target-tip message. Re-run with checkout: self, fetchDepth: 0: shallow: false; both parents listed and present: yes / yes; second parent equals source commit: yes; origin ref for the target: yes. Fix belongs to Phase 9: the vdiff job must check out with fetchDepth 0 (or fetch the target branch explicitly)."
 
 ### 10. R-26 timing on a full-size target (03-VALIDATION manual row 3). Measure tree export time and the hunk call's time (03-04 call B) at the first connected trial.
 expected: Export and hunk call finish well inside the 5-minute P90 budget; the hunk call stays under its 5 minute and 256 MiB caps (a breach exits 1 by D-24).
-result: blocked
-blocked_by: third-party
-reason: "Needs a full-size target repository and a connected run to time the export and the hunk call. The 2026-12-04 probe ran no vdiff, so this waits for the Phase 9 trial."
+result: skipped
+reason: "Deferred follow-up: needs a full-size target and a connected run. Covered at whole-job level by Phase 9 success criterion 4 (P90 job time under 5 minutes over 10 consecutive PR runs); the owner accepted whole-run timing in place of separate export and hunk timings (2026-12-13)."
 
 ### 11. Owner decision on code-review WR-03 and D-17's 'otherwise'. ComparisonResolver.ResolvePullRequest calls reader.ResolveCommit(sourceVersion) unconditionally, so a Build.SourceVersion that is not in the object store aborts with exit 1 instead of using the origin/<target> fallback. The fallback is built and tested for a merge commit whose second parent is not the source commit (MergeBaseTests.A_merge_whose_second_parent_is_another_commit_is_not_trusted_for_its_first_parent) and for Build.SourceVersion equal to the source commit (A_build_source_version_equal_to_the_source_commit_falls_back_to_the_origin_ref). The absent-merge-commit case is neither promised in the 03-08 plan nor tested.
 expected: Owner states whether 'otherwise fall back' includes an absent merge commit. If yes, change ResolvePullRequest and add a test; if no, say so in D-17 and the class comment.
@@ -99,20 +98,23 @@ evidence: "Orchestrator ran check-public-diff.sh over ee774e3..a4b4633 on 2026-1
 
 ### 17. RE-CONFIRM (Phase 4 changed the evidence base for owner-accepted prohibitions 03-09 #1 and 03-01 #2; UAT tests 5 and 2). (a) The UAT test 5 evidence 'No other HTTP client in src' no longer holds: Phase 4's ReferencePacks (src/Vdiff.Core/Extraction/CSharp/ReferencePacks.cs:358-377) issues GET requests to the fixed host api.nuget.org for pinned reference packs. The prohibition as worded concerns Azure DevOps and still holds (the only Azure DevOps call site is AdoPullRequestClient.cs:79, GET, fork returns earlier), and ReferencePacks sends no credential (class comment :31; the job token is removed from the environment before any other code runs, CliApp.cs:131-132). (b) The UAT test 2 evidence 'every git argv is read-only' still holds, but ReferencePacks writes a cache (CreateDirectory/Move/WriteAllBytes, :314-506) under VDIFF_REFPACK_CACHE or the user's profile, and nothing refuses an operator-set cache path inside the analysed repository. The cache holds public reference assemblies, not target source.
 expected: Owner confirms that the nuget.org fetch is outside prohibition 03-09 #1 (Azure DevOps only) and that an operator-chosen cache inside the analysed repository is an accepted operator risk, or asks for a containment check like --out's. Phase 4's own security review (04-SECURITY.md) lists the cache row; this item only re-opens the Phase 3 wording.
-result: [pending]
+result: pass
+evidence: "Fable 5.2 evaluation 2026-12-13 at dd3c546, accepted by the owner. (a) Azure DevOps is contacted only by the one GET in AdoPullRequestClient (AdoPullRequestClient.cs:79-84; sole call site CliApp.cs:165; fork returns earlier at :150-153). The reference-pack restore sends header-less GETs to one fixed public package host (ReferencePacks.cs:47, :358, :376) through a handler with no credentials, cookies or redirects (:364-371), and never reads the job token. The prohibition concerns Azure DevOps and holds. Correction to the item text: the job token is removed only in PR mode, at CliApp.cs:129-133, after the earlier setup lines; the no-credential property rests on the handler and the header-less request, not on that removal. (b) As worded ('while exporting its trees') prohibition 03-01 #2 holds: the cache is written at extraction (CliApp.cs:202), not during export."
+note: "Residual (b): the reference-pack cache root is the only write root not checked by FindRefusal (CliApp.cs:394-410), and a relative VDIFF_REFPACK_CACHE resolves against the working directory (ReferencePacks.cs:182), normally the checked-out repository in a pipeline. Owner chose a containment check as a follow-up (Deferred Follow-Ups, test 17; backlog 999.4)."
 
 ### 18. CONFIRM SUPERSESSION of a literal plan clause: 03-07 truth 2 says 'the existing unprefixed codes non-utf8-path, parse-timeout and parse-error are unchanged'. Phase 4 plan 04-14 (999.2) deliberately side-codes parse-timeout and parse-error (ExclusionReasons.cs, Exclusions.CodeFor, TracerPipeline.ExcludeParseFailures); only non-utf8-path stays unprefixed.
 expected: Owner confirms the change is the follow-up the owner deferred on 2026-11-30 (03-UAT.md Deferred Follow-Ups, test 4, target Phase 4 or 5) and accepts the new wording. If accepted, record it as an override on this must-have: must_have 'the existing unprefixed codes non-utf8-path, parse-timeout and parse-error are unchanged', reason 'superseded by 999.2 (04-14)', accepted_by and accepted_at set by the owner.
-result: [pending]
+result: pass
+evidence: "Fable 5.2 evaluation 2026-12-13 at dd3c546, accepted by the owner. The clause is 03-07-PLAN.md:30. Exclusions.CodeFor (Exclusions.cs:113-125) returns only non-utf8-path unprefixed; TracerPipeline.ExcludeParseFailures (TracerPipeline.cs:333-391, called at :182) side-codes both parse reasons and removes the path from both sides; OneSidedSidecarFailureTests.cs:93 and :227. It is the test 4 follow-up, closed by 04-14 (ROADMAP 999.2). Override recorded in 03-VERIFICATION.md frontmatter."
 
 ## Summary
 
 total: 18
-passed: 10
-issues: 4
-pending: 2
-skipped: 0
-blocked: 2
+passed: 12
+issues: 3
+pending: 0
+skipped: 3
+blocked: 0
 
 ## Gaps
 
@@ -180,7 +182,9 @@ blocked: 2
   debug_session: ""
 - gap_id: G-03-9
   truth: "On the pipeline agent, Build.SourceVersion has two parents with the PR source commit second (D-17), and refs/remotes/origin/<target> exists"
-  status: failed
+  status: deferred
+  deferred_to: "Phase 9 success criterion 6"
+  deferred_at: 2026-12-13
   reason: "User reported: ADO probe 2026-12-04. Under fetchDepth 1 the clone is shallow, the parents and origin/<target> are absent, so vdiff would exit 1 (no-target-tip). With fetchDepth 0 every check holds."
   severity: major
   test: 9
@@ -188,7 +192,7 @@ blocked: 2
   root_cause: "Not a Phase 3 code defect. The existing PR pipeline checks out with fetchDepth 1, which leaves a shallow clone holding only the merge commit. The git layer's D-17 logic is correct (raw parent order matches; MergeBaseTests 22/22). The probe itself is the diagnosis."
   artifacts:
     - path: "pipelines/uat-probe-phase03.yml"
-      issue: "probe only; to be removed after recording. Its run 3 variant used checkout: self with fetchDepth: 0"
+      issue: "probe only; removed after recording (no pipelines/ directory remains). Its run 3 variant used checkout: self with fetchDepth: 0"
   missing:
     - "Phase 9: the vdiff job checks out with fetchDepth 0, or fetches the target branch explicitly, and a template test asserts it"
   debug_session: ""
@@ -199,6 +203,26 @@ blocked: 2
   idea: "Sidecar parse-timeout/parse-error entries stay one-sided (ModelBuilder.cs:34-39), so a type in a file the sidecar gives up on at one commit can read as added or removed. Extend the one-side exclusion to sidecar failures."
   target_phase: "4 or 5"
   deferred_at: 2026-11-30
+  closed_by: "04-14 (backlog 999.2)"
 - test: 13
   idea: "WR-02: TreeExporter.cs:521-547 turns any IOException (disk full, sharing violation) into a path-invalid-on-os skip and exits 0. Matches 03-05 truth 2 as written. Let disk-full fail the run in a later hardening pass."
   deferred_at: 2026-11-30
+- test: 7
+  idea: "Real draft and fork detection: in the trial, a draft PR and a fork PR each exit 0 with skip.json and no thread."
+  target_phase: 9
+  roadmap: "Phase 9 success criterion 7"
+  deferred_at: 2026-12-13
+- test: 9
+  idea: "The vdiff job checks out with full history (fetchDepth 0) or fetches the target branch explicitly; a template test asserts it."
+  target_phase: 9
+  roadmap: "Phase 9 success criterion 6"
+  deferred_at: 2026-12-13
+- test: 10
+  idea: "R-26 timing on a full-size target, measured as whole-job time in the Phase 9 trial."
+  target_phase: 9
+  roadmap: "Phase 9 success criterion 4"
+  deferred_at: 2026-12-13
+- test: 17
+  idea: "Refuse a relative reference-pack cache path, and one inside the analysed repository or a protected directory, using the same judge as --out (FindRefusal)."
+  roadmap: "backlog 999.4"
+  deferred_at: 2026-12-13
