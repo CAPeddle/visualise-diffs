@@ -4,10 +4,10 @@ current_phase: 5
 current_phase_name: Differ
 status: planning
 stopped_at: Phase 3 complete, ready to plan Phase 5
-last_updated: "2026-12-13T21:50:36.154Z"
+last_updated: "2026-12-14T11:54:57.303Z"
 last_activity: 2026-12-13
 last_activity_desc: Phase 3 complete, transitioned to Phase 5
-state_head: 8616030d83479cb13cbfe60f8631000baf90a739
+state_head: 41623d2f7a21d50182b89e5d497cefb3b21e1175
 progress:
   total_phases: 9
   completed_phases: 4
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-13)
 Phase: 5 — Differ
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-13 — Phase 3 complete, transitioned to Phase 5
+Last activity: 2026-12-14 - Completed quick task 261214-gi4: Populate C# member modifiers (W2)
 
 Progress: [████░░░░░░] 44%
 
@@ -150,7 +150,7 @@ None yet.
 
 - [Phase 4] SPK-03 (S3) closed, owner-accepted 2026-12-12 on absent evidence: semantic C# did not run on the measured project, so the unresolved-share default stays. Re-measure once W1 is fixed. The runner question moves to the Phase 9 trial.
 - [Phase 4] W1 (04-VERIFICATION.md): any project `Import` makes `CsprojEvaluator` return `unsupported-import`, so semantic C# is unreachable on legacy projects and on the real target. Accept the standard SDK and legacy import forms before the Phase 9 trial.
-- [Phase 4] W2: member `modifiers` is always `[]` (`ModelBuilder.BuildMembers`), but the README and `ModelDiffer` rely on it. Fix before the Phase 5 goldens depend on it, or reword the README.
+- [Phase 4] W2: closed 2026-12-14 by quick task 261214-gi4. C# member `modifiers` are filled (as written, minus access keywords; a partial member takes the union of both parts); C++ member modifiers stay `[]` and remain in the signature, as `docs/schema/README.md` now states.
 - [Phase 4] W3 (review WR-02): a C# base edge `to` can name no type when one plain id repeats across files (`id#path`). Latent until Phase 5 reads `EdgeModel.To`.
 - [Phase 4] W4: C++ constructors are emitted as kind `method`; the schema enum and the C# extractor use `constructor`.
 - [Phase 4] W6/W7: private fixture shapes extract-class and cross-stack (C++ side) picked commits with no C++ types; re-pick before Phase 9. NuGet reachability from the target organisation is unverified (Phase 9).
@@ -173,6 +173,7 @@ None yet.
 | 261207-ljp | Phase 03 UAT follow-ups: remove the ADO probe pipeline and its guard tests (Phase 9 roadmap criterion in 0108f4c) | 2026-12-07 | 7c12135 | [261207-ljp-phase-03-uat-follow-ups-phase-9-checkout](./quick/261207-ljp-phase-03-uat-follow-ups-phase-9-checkout/) |
 | 261211-irk | Fix csproj evaluator deep-nesting stack overflow and count auto-generated marker exclusions (phase 04 security audit) | 2026-12-11 | 644aa89 | [261211-irk-fix-csproj-evaluator-deep-nesting-stack-](./quick/261211-irk-fix-csproj-evaluator-deep-nesting-stack-/) |
 | 261211-ux9 | Fix phase 04 review criticals CR-01..03 and WR-03 (csproj evaluator bounds, pack restores inside the budget) | 2026-12-11 | 1d6645e | [261211-ux9-fix-phase-04-review-criticals-cr-01-03-a](./quick/261211-ux9-fix-phase-04-review-criticals-cr-01-03-a/) |
+| 261214-gi4 | Populate C# member modifiers (W2): as written minus access keywords; partial members union both parts; C++ stays empty | 2026-12-14 | 41623d2 | [261214-gi4-populate-c-member-modifiers-w2](./quick/261214-gi4-populate-c-member-modifiers-w2/) |
 
 ## Deferred Items
 
