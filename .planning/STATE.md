@@ -4,10 +4,10 @@ current_phase: 5
 current_phase_name: Differ
 status: planning
 stopped_at: Phase 3 complete, ready to plan Phase 5
-last_updated: "2026-12-14T11:54:57.303Z"
-last_activity: 2026-12-13
+last_updated: "2026-12-14T13:58:17.399Z"
+last_activity: 2026-12-14
 last_activity_desc: Phase 3 complete, transitioned to Phase 5
-state_head: 41623d2f7a21d50182b89e5d497cefb3b21e1175
+state_head: 007fb49c800790f69f2e39f3e6e0c3adace44b0e
 progress:
   total_phases: 9
   completed_phases: 4
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-13)
 Phase: 5 — Differ
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-14 - Completed quick task 261214-gi4: Populate C# member modifiers (W2)
+Last activity: 2026-12-14 - Completed quick task 261214-k8f: Port the durable job runner into scripts/
 
 Progress: [████░░░░░░] 44%
 
@@ -174,6 +174,7 @@ None yet.
 | 261211-irk | Fix csproj evaluator deep-nesting stack overflow and count auto-generated marker exclusions (phase 04 security audit) | 2026-12-11 | 644aa89 | [261211-irk-fix-csproj-evaluator-deep-nesting-stack-](./quick/261211-irk-fix-csproj-evaluator-deep-nesting-stack-/) |
 | 261211-ux9 | Fix phase 04 review criticals CR-01..03 and WR-03 (csproj evaluator bounds, pack restores inside the budget) | 2026-12-11 | 1d6645e | [261211-ux9-fix-phase-04-review-criticals-cr-01-03-a](./quick/261211-ux9-fix-phase-04-review-criticals-cr-01-03-a/) |
 | 261214-gi4 | Populate C# member modifiers (W2): as written minus access keywords; partial members union both parts; C++ stays empty | 2026-12-14 | 41623d2 | [261214-gi4-populate-c-member-modifiers-w2](./quick/261214-gi4-populate-c-member-modifiers-w2/) |
+| 261214-k8f | Port the durable job runner into scripts/ (job-runner.py, _job_supervisor.py, 51 unittest tests) | 2026-12-14 | 007fb49 | [261214-k8f-port-the-durable-job-runner-into-scripts](./quick/261214-k8f-port-the-durable-job-runner-into-scripts/) |
 
 ## Deferred Items
 
