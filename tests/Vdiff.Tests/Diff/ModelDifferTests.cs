@@ -430,6 +430,23 @@ public class ModelDifferTests
     }
 
     [Fact]
+    public void A_csharp_member_that_drops_static_is_modified_with_modifiers_before_and_after()
+    {
+        var diff = Diff(
+            [T("N.C", members: [M("Count()", signature: "int Count()", modifiers: ["static"])], language: Languages.CSharp)],
+            [T("N.C", members: [M("Count()", signature: "int Count()", modifiers: [])], language: Languages.CSharp)]);
+
+        var type = Assert.Single(diff.Types);
+        Assert.Equal(States.Modified, type.State);
+        var member = Assert.Single(type.Members);
+        Assert.Equal(States.Modified, member.State);
+        Assert.Equal(["static"], member.ModifiersBefore);
+        Assert.Equal([], member.ModifiersAfter);
+        Assert.Equal(member.SignatureBefore, member.SignatureAfter);
+        Assert.Equal(member.AccessBefore, member.AccessAfter);
+    }
+
+    [Fact]
     public void Warnings_come_out_in_ordinal_order_across_both_sides_and_all_kinds()
     {
         var baseModel = Model([], files: [Entry("a.h", 2)], unmodelled: [new UnmodelledEntry("b.h", "too-large")]);

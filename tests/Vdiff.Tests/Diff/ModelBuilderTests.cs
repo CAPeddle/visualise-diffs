@@ -277,6 +277,29 @@ public class ModelBuilderTests
         Assert.Empty(model.Edges);
     }
 
+    [Fact]
+    public void A_neutral_members_modifiers_reach_the_model_as_given()
+    {
+        var type = Neutral(Languages.CSharp, "C", "a.cs") with
+        {
+            Members = [new ExtractedMember("Count", "method", "public", ["static"], "Count()", "int Count()", Span(10), null, null)],
+        };
+
+        var model = ModelBuilder.Build([Output("roslyn", type)], []);
+
+        Assert.Equal(["static"], Assert.Single(Assert.Single(model.Types).Members, m => m.Key == "Count()").Modifiers);
+    }
+
+    [Fact]
+    public void A_cpp_members_modifiers_stay_empty_and_its_signature_keeps_them()
+    {
+        var model = Build(File("a.h", Type("W", 0, Member("g()", 10, "virtual void g() override = 0"), Member("k", 40, "static const int k = 5"))));
+
+        var members = Assert.Single(model.Types).Members;
+        Assert.All(members, m => Assert.Empty(m.Modifiers));
+        Assert.Equal(["virtual void g() override = 0", "static const int k = 5"], members.Select(m => m.Signature));
+    }
+
     static SidecarType Derived(string scope, string name, int start, params string[] bases) =>
         new() { Kind = "class", Name = name, Scope = scope, StartByte = start, EndByte = start + 50, Bases = bases };
 

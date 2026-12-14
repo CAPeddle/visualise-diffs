@@ -315,10 +315,12 @@ suffixed, and adding a file never renumbers another definition.
   and `files` and `file` as under Type access and partial types. Its members are those of every
   part, in file order and then source order; a member of one kind and key in two parts is a partial
   method or property declared in one part and implemented in another, and is listed once, from the
-  first part in that order. Its modifiers are the sorted union of the parts' modifiers. Its bases
-  are the union of the parts' written bases. Its access is the one a part declares, else the
-  language default. Parts in two projects are two types, and a declaration without `partial` is
-  never merged into one that has it, so the repeat suffixes of the previous section still apply.
+  first part in that order, with the sorted union of the modifiers both declarations write (`async`,
+  for one, is written on the implementing declaration only). The type's modifiers are the sorted
+  union of the parts' modifiers. Its bases are the union of the parts' written bases. Its access is
+  the one a part declares, else the language default. Parts in two projects are two types, and a
+  declaration without `partial` is never merged into one that has it, so the repeat suffixes of the
+  previous section still apply.
 - Namespaces and types nest at most 64 deep. A file nested deeper is not walked: it reads as
   partial, with one more `error_nodes`, and contributes no type.
 - A project is evaluated for one target framework. `TargetFramework` wins over

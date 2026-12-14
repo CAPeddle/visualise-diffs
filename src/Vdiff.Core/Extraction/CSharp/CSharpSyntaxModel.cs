@@ -97,7 +97,7 @@ public static class CSharpSyntaxModel
     /// One type from the parts of a partial type. <c>file</c> is the ordinally first file that holds a part and the
     /// span is the earliest part's in it; members follow in file order, then source order. A member of the same kind
     /// and key in two parts is a partial method or property declared in one part and implemented in the other, so it
-    /// is one member, the first in that order.
+    /// is one member, the first in that order, with the union of both declarations' modifiers.
     /// </summary>
     static ExtractedType Merge(List<ExtractedType> parts, IReadOnlyDictionary<string, string> enclosingKinds)
     {
@@ -113,16 +113,24 @@ public static class CSharpSyntaxModel
 
         var members = new List<ExtractedMember>();
         var owner = new Dictionary<(string Kind, string Key), int>();
+        var kept = new Dictionary<(string Kind, string Key), int>();
         for (var part = 0; part < ordered.Count; part++)
         {
             foreach (var member in ordered[part].Members)
             {
                 if (owner.TryGetValue((member.Kind, member.Key), out var earlier) && earlier != part)
                 {
+                    // The other declaration of a partial member adds its modifiers (`async` is written on one only).
+                    var index = kept[(member.Kind, member.Key)];
+                    members[index] = members[index] with
+                    {
+                        Modifiers = [.. members[index].Modifiers.Concat(member.Modifiers).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                    };
                     continue;
                 }
 
                 owner[(member.Kind, member.Key)] = part;
+                kept.TryAdd((member.Kind, member.Key), members.Count);
                 members.Add(member);
             }
         }

@@ -175,6 +175,90 @@ public class CSharpWalkerTests
         Assert.Equal(3, type.Members.Single(m => m.Key == "Log(string m)").Span.StartLine);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_partial_member_takes_the_union_of_the_modifiers_both_declarations_write_whatever_the_file_order(bool definingFirst)
+    {
+        const string Defining = "partial class A\n{\n    partial void Log(string m);\n}\n";
+        const string Implementing = "partial class A\n{\n    async partial void Log(string m) { }\n}\n";
+
+        var type = Assert.Single(WalkProject(
+            ("a.cs", definingFirst ? Defining : Implementing),
+            ("b.cs", definingFirst ? Implementing : Defining)));
+
+        Assert.Equal(["async", "partial"], Assert.Single(type.Members).Modifiers);
+    }
+
+    /// <summary>The modifiers of the member with <paramref name="key"/> in the type named <paramref name="type"/>.</summary>
+    static IReadOnlyList<string> Modifiers(string source, string type, string key) =>
+        Walk(source).Single(t => t.Name == type).Members.Single(m => m.Key == key).Modifiers;
+
+    [Fact]
+    public void Member_modifiers_are_the_written_ones_without_access_keywords_at_every_declaration_site()
+    {
+        const string Fields = "class C { static int a; const int b = 1; static readonly int c; volatile int d; public static int x, y; }";
+        Assert.Equal(["static"], Modifiers(Fields, "C", "a"));
+        Assert.Equal(["const"], Modifiers(Fields, "C", "b"));
+        Assert.Equal(["readonly", "static"], Modifiers(Fields, "C", "c"));
+        Assert.Equal(["volatile"], Modifiers(Fields, "C", "d"));
+        Assert.Equal(["static"], Modifiers(Fields, "C", "x"));
+        Assert.Equal(["static"], Modifiers(Fields, "C", "y"));
+
+        const string Methods =
+            "abstract class B { public abstract void A(); public virtual void V() { } protected internal sealed override string ToString() => \"\"; "
+            + "static extern int F(); async void M() { } unsafe void P() { } partial void Q(); }";
+        Assert.Equal(["abstract"], Modifiers(Methods, "B", "A()"));
+        Assert.Equal(["virtual"], Modifiers(Methods, "B", "V()"));
+        Assert.Equal(["override", "sealed"], Modifiers(Methods, "B", "ToString()"));
+        Assert.Equal(["extern", "static"], Modifiers(Methods, "B", "F()"));
+        Assert.Equal(["async"], Modifiers(Methods, "B", "M()"));
+        Assert.Equal(["unsafe"], Modifiers(Methods, "B", "P()"));
+        Assert.Equal(["partial"], Modifiers(Methods, "B", "Q()"));
+
+        const string Derived = "class D : B { public new void V() { } public override void A() { } }";
+        Assert.Equal(["new"], Modifiers(Derived, "D", "V()"));
+        Assert.Equal(["override"], Modifiers(Derived, "D", "A()"));
+
+        const string Others =
+            "class E { static E() { } ~E() { } public virtual int this[int i] => 0; public static E operator +(E a, E b) => a; "
+            + "public static implicit operator int(E e) => 0; public required string Name { get; init; } "
+            + "public int Count { get; private set; } public static event System.Action Ping, Pong; "
+            + "public virtual event System.Action Changed { add { } remove { } } }";
+        Assert.Equal(["static"], Modifiers(Others, "E", "E()"));
+        Assert.Equal([], Modifiers(Others, "E", "~E()"));
+        Assert.Equal(["virtual"], Modifiers(Others, "E", "this[int]"));
+        Assert.Equal(["static"], Modifiers(Others, "E", "operator +(E a, E b)"));
+        Assert.Equal(["static"], Modifiers(Others, "E", "operator int(E e)"));
+        Assert.Equal(["required"], Modifiers(Others, "E", "Name"));
+        Assert.Equal([], Modifiers(Others, "E", "Count"));
+        Assert.Equal(["static"], Modifiers(Others, "E", "Ping"));
+        Assert.Equal(["static"], Modifiers(Others, "E", "Pong"));
+        Assert.Equal(["virtual"], Modifiers(Others, "E", "Changed"));
+
+        const string Interface = "interface I { void M(); int P { get; } static abstract void S(); }";
+        Assert.Equal([], Modifiers(Interface, "I", "M()"));
+        Assert.Equal([], Modifiers(Interface, "I", "P"));
+        Assert.Equal(["abstract", "static"], Modifiers(Interface, "I", "S()"));
+
+        const string Enum = "enum Color { Red, Green = 2 }";
+        Assert.Equal([], Modifiers(Enum, "Color", "Red"));
+        Assert.Equal([], Modifiers(Enum, "Color", "Green"));
+
+        var unsafeDelegate = Assert.Single(Walk("public unsafe delegate void Dg(int* p);"));
+        Assert.Equal(["unsafe"], unsafeDelegate.Modifiers);
+        Assert.Equal(["unsafe"], Assert.Single(unsafeDelegate.Members).Modifiers);
+        var plainDelegate = Assert.Single(Walk("delegate void Plain();"));
+        Assert.Equal([], plainDelegate.Modifiers);
+        Assert.Equal([], Assert.Single(plainDelegate.Members).Modifiers);
+
+        // A repeated keyword is a syntax error that Roslyn keeps as two tokens, so the list must still hold it once.
+        const string Repeated = "class Z { static static void M() { } }";
+        var method = CSharpSyntaxTree.ParseText(Repeated).GetRoot().DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax>().Single();
+        Assert.Equal(2, method.Modifiers.Count);
+        Assert.Equal(["static"], Modifiers(Repeated, "Z", "M()"));
+    }
+
     [Fact]
     public void The_merge_does_not_depend_on_the_order_the_parts_are_read()
     {
