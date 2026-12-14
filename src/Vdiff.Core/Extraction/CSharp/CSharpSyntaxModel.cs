@@ -343,6 +343,7 @@ public static class CSharpSyntaxModel
                 node.Identifier.ValueText,
                 "method",
                 access,
+                WrittenModifiers(node.Modifiers),
                 name + parameters,
                 Collapse(node.ReturnType) + " " + node.Identifier.ValueText + typeParameters + parameters,
                 Span(node),
@@ -428,6 +429,7 @@ public static class CSharpSyntaxModel
                 written,
                 "method",
                 MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                WrittenModifiers(node.Modifiers),
                 written + ArityMarker(node.TypeParameterList) + parameters,
                 Collapse(node.ReturnType) + " " + written + typeParameters + parameters,
                 Span(node),
@@ -442,6 +444,7 @@ public static class CSharpSyntaxModel
                 node.Identifier.ValueText,
                 "constructor",
                 MemberAccess(node.Modifiers, ownerKind),
+                WrittenModifiers(node.Modifiers),
                 node.Identifier.ValueText + parameters,
                 node.Identifier.ValueText + parameters,
                 Span(node),
@@ -457,6 +460,7 @@ public static class CSharpSyntaxModel
                 written,
                 "method",
                 MemberAccess(node.Modifiers, ownerKind),
+                WrittenModifiers(node.Modifiers),
                 written + parameters,
                 written + parameters,
                 Span(node),
@@ -474,11 +478,12 @@ public static class CSharpSyntaxModel
             var type = Collapse(node.Declaration.Type);
             var fieldType = Collapse(ElementType(node.Declaration.Type));
             var access = MemberAccess(node.Modifiers, ownerKind);
+            var modifiers = WrittenModifiers(node.Modifiers);
             var span = Span(node);
             foreach (var declarator in node.Declaration.Variables.Where(v => !v.Identifier.IsMissing))
             {
                 var name = declarator.Identifier.ValueText;
-                yield return new ExtractedMember(name, "field", access, name, type + " " + name, span, fieldType, null);
+                yield return new ExtractedMember(name, "field", access, modifiers, name, type + " " + name, span, fieldType, null);
             }
         }
 
@@ -508,6 +513,7 @@ public static class CSharpSyntaxModel
                 written,
                 "property",
                 MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                WrittenModifiers(node.Modifiers),
                 written,
                 Collapse(node.Type) + " " + written,
                 Span(node),
@@ -526,6 +532,7 @@ public static class CSharpSyntaxModel
                 written,
                 "property",
                 MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                WrittenModifiers(node.Modifiers),
                 written + "[" + types + "]",
                 Collapse(node.Type) + " " + written + Collapse(node.ParameterList),
                 Span(node),
@@ -537,11 +544,12 @@ public static class CSharpSyntaxModel
         {
             var type = Collapse(node.Declaration.Type);
             var access = MemberAccess(node.Modifiers, ownerKind);
+            var modifiers = WrittenModifiers(node.Modifiers);
             var span = Span(node);
             foreach (var declarator in node.Declaration.Variables.Where(v => !v.Identifier.IsMissing))
             {
                 var name = declarator.Identifier.ValueText;
-                yield return new ExtractedMember(name, "event", access, name, "event " + type + " " + name, span, null, null);
+                yield return new ExtractedMember(name, "event", access, modifiers, name, "event " + type + " " + name, span, null, null);
             }
         }
 
@@ -552,6 +560,7 @@ public static class CSharpSyntaxModel
                 written,
                 "event",
                 MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                WrittenModifiers(node.Modifiers),
                 written,
                 "event " + Collapse(node.Type) + " " + written,
                 Span(node),
@@ -569,6 +578,7 @@ public static class CSharpSyntaxModel
                 written,
                 "method",
                 MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                WrittenModifiers(node.Modifiers),
                 written + parameters,
                 Collapse(node.ReturnType) + " " + written + parameters,
                 Span(node),
@@ -586,6 +596,7 @@ public static class CSharpSyntaxModel
                 written,
                 "method",
                 MemberAccess(node.Modifiers, ownerKind, node.ExplicitInterfaceSpecifier),
+                WrittenModifiers(node.Modifiers),
                 written + parameters,
                 node.ImplicitOrExplicitKeyword.Text + " " + written + parameters,
                 Span(node),
@@ -600,7 +611,7 @@ public static class CSharpSyntaxModel
             {
                 var name = member.Identifier.ValueText;
                 var signature = member.EqualsValue is null ? name : name + " " + Collapse(member.EqualsValue);
-                yield return new ExtractedMember(name, "enumerator", "none", name, signature, Span(member), null, null);
+                yield return new ExtractedMember(name, "enumerator", "none", [], name, signature, Span(member), null, null);
             }
         }
 
@@ -641,5 +652,12 @@ public static class CSharpSyntaxModel
             implemented is not null
                 ? "private"
                 : DeclaredAccess([.. modifiers.Select(m => m.ValueText)]) ?? (ownerKind == "interface" ? "public" : "private");
+
+        /// <summary>
+        /// The modifiers as written, without the access keywords, each once, in ordinal order (README Identity, csharp).
+        /// Nothing implied is added: a <c>const</c> field is not also <c>static</c>.
+        /// </summary>
+        static IReadOnlyList<string> WrittenModifiers(SyntaxTokenList modifiers) =>
+            [.. modifiers.Select(m => m.ValueText).Where(m => !AccessKeywords.Contains(m)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 }

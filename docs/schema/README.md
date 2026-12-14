@@ -238,6 +238,9 @@ suffixed, and adding a file never renumbers another definition.
 - A field key is its name, with one member per declarator (`height_`).
 - A member template's key leaves out its template header, which its signature carries (`put(T t)`
   and `template <class T> void put(T t)`).
+- A member's `modifiers` are always empty. Its signature keeps the modifiers as written
+  (`virtual void g() override = 0`, `static const int k = 5`), so a change to one shows as a changed
+  signature.
 - Worked examples: `class synthetic::Widget`, `struct n::Outer::Inner`, and
   `class Synthetic::Interop::EngineWrapper` (language `cpp-cli`).
 
@@ -267,6 +270,13 @@ suffixed, and adding a file never renumbers another definition.
   or a field is `<type> <name>` (`decimal Total`, `int RetryCount`), and a field declared with
   several names gives one member per name. A method is `bool Submit(Order order)`. A constructor is
   its plain type name and its parameter list (`Foo(int x)`), with no type before it.
+- A member's `modifiers` are the modifiers written on its declaration (`static`, `const`,
+  `readonly`, `volatile`, `virtual`, `abstract`, `override`, `sealed`, `new`, `async`, `extern`,
+  `unsafe`, `required`, `partial` and so on), without the access keywords, each once and sorted by
+  value. Nothing implied is added: a `const` field is not also `static`, and an interface member
+  written with no modifier has none. A modifier on an accessor (`private set`) is not the member's.
+  A field or field-like event declared with several names gives each of its members the same
+  modifiers. `partial` stays among them, because a member has no `partial` field.
 - Only declarations are read. The accessor methods of a property, its backing field, an implicit
   constructor and the members a compiler adds to a record never appear. The positional parameters of
   a record, and the parameters of a primary constructor on any type, are not members; only what the
@@ -275,9 +285,11 @@ suffixed, and adding a file never renumbers another definition.
   `record class` carries no extra modifier.
 - A `delegate` is kind `delegate`. It has one member, of kind `method`, named for the delegate:
   key `D(string s)` (`D<>(T x)` when the delegate is generic), signature `int D(string s)`
-  (`T D<T>(T x)`), and the delegate's own access. The type has no signature field, and this member
-  is where a change to the parameters, the return type or the access shows.
-- The members of an enum are kind `enumerator` with access `none`, as in C++. The key is the name.
+  (`T D<T>(T x)`), and the delegate's own access and modifiers. The type has no signature field,
+  and this member is where a change to the parameters, the return type, the access or a modifier
+  shows.
+- The members of an enum are kind `enumerator` with access `none` and no modifiers, as in C++. The
+  key is the name.
   The signature is the name and, when the declaration gives one, its value as written (`A`,
   `B = 2`). The underlying type is not a base.
 - An event is kind `event`, keyed by its name. Its signature starts with the keyword

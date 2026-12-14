@@ -480,6 +480,31 @@ public class CSharpWalkerTests
     }
 
     [Fact]
+    public void A_method_that_drops_static_is_a_modified_member_with_its_modifiers_before_and_after()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("P.csproj", Project());
+        repo.Write("C.cs", "namespace N;\n\npublic class C\n{\n    public static int Count() => 0;\n}\n");
+        var baseId = repo.Commit("base");
+        repo.Write("C.cs", "namespace N;\n\npublic class C\n{\n    public int Count() => 0;\n}\n");
+        var headId = repo.Commit("head");
+
+        var result = Run(repo, baseId, headId);
+
+        Assert.Equal(["static"], Assert.Single(result.Base.Types, t => t.Id == "class N.C").Members.Single(m => m.Key == "Count()").Modifiers);
+        Assert.Equal([], Assert.Single(result.Head.Types, t => t.Id == "class N.C").Members.Single(m => m.Key == "Count()").Modifiers);
+
+        var type = Assert.Single(result.Diff.Types);
+        Assert.Equal(("class N.C", "modified"), (type.Id, type.State));
+        var member = Assert.Single(type.Members);
+        Assert.Equal(("Count()", "modified"), (member.Key, member.State));
+        Assert.Equal(["static"], member.ModifiersBefore);
+        Assert.Equal([], member.ModifiersAfter);
+        Assert.Equal(("int Count()", "int Count()"), (member.SignatureBefore, member.SignatureAfter));
+        Assert.Equal(("public", "public"), (member.AccessBefore, member.AccessAfter));
+    }
+
+    [Fact]
     public void Every_shape_the_walker_spells_is_listed_in_the_readme_identity_section()
     {
         var readme = File.ReadAllText(Path.Combine(RepoRoot.Find(), "docs", "schema", "README.md"));
@@ -489,6 +514,7 @@ public class CSharpWalkerTests
                  {
                      "record struct", "`delegate`", "`enumerator`", "`event`", "this[<parameter types as written>]", "operator +",
                      "operator int(C c)", "~Name()", "IFoo.Bar", "Map<>(int x)", "declared in one part and implemented in another", "at most 64",
+                     "the modifiers written on its declaration",
                  })
         {
             Assert.Contains(shape, identity);
