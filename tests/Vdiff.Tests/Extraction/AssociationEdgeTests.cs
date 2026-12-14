@@ -20,7 +20,7 @@ public class AssociationEdgeTests
         new(language, id, fqn, kind, fqn[(fqn.LastIndexOfAny([':', '.']) + 1)..], "", null, false, "a.h", null, [], [], Span, []);
 
     static ExtractedMember Field(string key, string? type, string? resolvedId = null, string kind = "field") =>
-        new(key, kind, "public", key, "signature", Span, type, resolvedId);
+        new(key, kind, "public", [], key, "signature", Span, type, resolvedId);
 
     static ExtractedType Extracted(string language, string kind, string scope, string name, params ExtractedMember[] members) =>
         new(language, kind, name, scope, null, false, "a.h", null, [], [], Span, members);

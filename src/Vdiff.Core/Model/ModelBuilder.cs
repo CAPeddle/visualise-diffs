@@ -182,7 +182,7 @@ public static class ModelBuilder
         {
             var key = Suffixed(member.Key, member.Key, keyCounts, seenInFile, file);
             finalKeys[member] = key;
-            members.Add(new MemberModel(key, member.Name, member.Kind, member.Access, [], member.Signature, member.Span));
+            members.Add(new MemberModel(key, member.Name, member.Kind, member.Access, member.Modifiers, member.Signature, member.Span));
         }
 
         foreach (var (key, count) in keyCounts.Where(pair => pair.Value > 1))

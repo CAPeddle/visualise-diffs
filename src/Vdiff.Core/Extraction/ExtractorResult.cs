@@ -130,12 +130,14 @@ public sealed record ExtractedBase(string Written, string? ResolvedId);
 
 /// <summary>
 /// One member. <paramref name="FieldType"/> and <paramref name="FieldTypeResolvedId"/> are null for a member
-/// that is not a field, or until the extractor can fill them.
+/// that is not a field, or until the extractor can fill them. <paramref name="Modifiers"/> are the declaration
+/// modifiers the extractor reports (README Identity); empty for a language whose signature keeps them.
 /// </summary>
 public sealed record ExtractedMember(
     string Name,
     string Kind,
     string Access,
+    IReadOnlyList<string> Modifiers,
     string Key,
     string Signature,
     SourceSpan Span,
