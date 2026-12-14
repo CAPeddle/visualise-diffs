@@ -6,6 +6,7 @@ node_modules/
 TestResults/
 .vs/
 *.user
+__pycache__/
 
 # Run output: keeps generated diagrams and models out of this PUBLIC repository
 /out/
