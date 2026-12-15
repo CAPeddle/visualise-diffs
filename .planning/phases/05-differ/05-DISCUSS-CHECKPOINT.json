@@ -1,0 +1,29 @@
+{
+  "phase": "5",
+  "phase_name": "Differ",
+  "timestamp": "2026-12-15T00:00:00Z",
+  "areas_completed": ["Package-pin rule"],
+  "areas_remaining": ["Rename thresholds", "Body-only changes", "Carried defects"],
+  "decisions": {
+    "Package-pin rule": [
+      {"question": "Which manifest formats should Phase 5 read?", "answer": "NuGet + conanfile: Directory.Packages.props, PackageReference Version in .csproj, packages.config, plus Conan requires in conanfile.py/.txt", "options_presented": ["NuGet family (Recommended)", "NuGet + conanfile", "Generic pattern only"]},
+      {"question": "How should .visualise-diffs.yml express the configured rule?", "answer": "Named kind + glob, e.g. packages: [{kind: nuget-central, path: '**/Directory.Packages.props'}]; unknown kind exits 1", "options_presented": ["Named kind + glob (Recommended)", "Kind + glob, plus regex kind", "You decide"]},
+      {"question": "No package rule configured (or no config file)?", "answer": "No package nodes; the cross-stack fixture gets the rule in its fixture.yml config", "options_presented": ["No package nodes (Recommended)", "Built-in default on"]},
+      {"question": "Emit updated, added and removed PackageDiff states?", "answer": "All three", "options_presented": ["All three (Recommended)", "Updated only"]},
+      {"question": "Which Conan sources does the conan kind read?", "answer": "conanfile.py and conanfile.txt: requires string literals in the .py (requires = ..., self.requires(\"...\")) and the [requires] section of the .txt; pattern-matched, never executed; no conan.lock", "options_presented": ["conanfile.py + .txt (Recommended)", "Also conan.lock", "conanfile.py only"]},
+      {"question": "What counts as a Conan version for old -> new?", "answer": "Everything after 'name/', minus any #revision, compared and shown as written; a channel or range change is an update", "options_presented": ["Text after name/ (Recommended)", "Version part only", "You decide"]},
+      {"question": "How is the Conan path proved?", "answer": "Extend the cross-stack fixture: add a synthetic conanfile and a second package entry to its diff golden (a reviewed golden change)", "options_presented": ["Unit tests (Recommended)", "Extend cross-stack"]}
+    ]
+  },
+  "deferred_ideas": [],
+  "canonical_refs": [
+    "docs/requirements/requirements.md (R13, R14, R15, R2, D12)",
+    "docs/plans/2026-11-16-001-feat-mvp-diff-class-diagram-plan.md (U6)",
+    "docs/schema/vdiff-diff-v1.schema.json (RenameScore, MemberDiff, EdgeDiff, PackageDiff)",
+    "docs/schema/README.md (rename formula, Edge identity)",
+    "tests/fixtures/README.md (package node Mermaid label rules)",
+    ".planning/phases/02-model-contract-and-fixture-harness/02-CONTEXT.md (D-02, D-20, D-21, D-23)",
+    ".planning/phases/04-extractors/04-VERIFICATION.md (W3, W4)",
+    ".planning/phases/04-extractors/04-REVIEW.md (WR-02)"
+  ]
+}
