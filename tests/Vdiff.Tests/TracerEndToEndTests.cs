@@ -280,6 +280,45 @@ public class TracerEndToEndTests
         Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
     }
 
+    [Fact]
+    public void Phase5_member_rename_real_pipeline()
+    {
+        const string path = "value.cpp";
+        var original = """
+            struct Value {
+                int read(int value) const {
+                    return value;
+                }
+                int read(double value) const {
+                    return static_cast<int>(value);
+                }
+                void reset();
+            };
+            """.ReplaceLineEndings("\n") + "\n";
+
+        using var repo = new SyntheticRepo();
+        repo.Write(path, original);
+        var baseId = repo.Commit("base");
+        repo.Write(path, original.Replace("int read(int value)", "int view(int value)", StringComparison.Ordinal));
+        var headId = repo.Commit("head");
+
+        var changes = new GitObjectReader(repo.RepoDir).ListChanges(baseId, headId);
+        var entry = Assert.Single(changes.Entries);
+        Assert.Equal(new Hunk(2, 1, 2, 1), Assert.Single(changes.HunksFor(entry)));
+        Assert.Equal(0, RunCli(["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], out _, out var stderr));
+        Assert.Empty(stderr);
+
+        var diff = ReadJson<DiffFile>(Path.Combine(repo.OutDir, "diff.json"));
+        Assert.Equal(new MemberCounts(0, 0, 0, 1, 0), diff.Summary.Members);
+        var type = Assert.Single(diff.Types);
+        Assert.Equal(("struct Value", States.Modified), (type.Id, type.State));
+        var member = Assert.Single(type.Members);
+        Assert.Equal(("view(int value) const", States.Renamed, "read(int value) const"),
+            (member.Key, member.State, member.RenamedFromKey));
+        Assert.Equal("int read(int value) const", member.SignatureBefore);
+        Assert.Equal("int view(int value) const", member.SignatureAfter);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

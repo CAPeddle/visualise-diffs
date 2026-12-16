@@ -39,6 +39,117 @@ public class ModelDifferTests
     static DiffFile Diff(IEnumerable<TypeModel> before, IEnumerable<TypeModel> after) =>
         ModelDiffer.Diff(Model(before), Model(after));
 
+    static MemberModel Declaration(string name, string key, string kind, string signature) =>
+        M(key, signature: signature) with { Name = name, Kind = kind };
+
+    [Fact]
+    public void Phase5_member_rename_matching_reports_both_sides_of_a_unique_field()
+    {
+        var old = T("A", members: [M("drop", access: "private", modifiers: ["static"])]);
+        var next = T("A", members: [M("add", modifiers: ["const"])]);
+
+        var diff = Diff([old], [next]);
+
+        var type = Assert.Single(diff.Types);
+        Assert.Equal(States.Modified, type.State);
+        Assert.Equal(new MemberCounts(0, 0, 0, 1, 0), diff.Summary.Members);
+        var member = Assert.Single(type.Members);
+        Assert.Equal(("add", "add", States.Renamed, "drop"), (member.Key, member.Name, member.State, member.RenamedFromKey));
+        Assert.Equal(("private", "public", "int drop", "int add"),
+            (member.AccessBefore, member.AccessAfter, member.SignatureBefore, member.SignatureAfter));
+        Assert.Equal(["static"], member.ModifiersBefore);
+        Assert.Equal(["const"], member.ModifiersAfter);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Phase5_member_rename_matching_does_not_guess_ambiguous_pairs(bool beforeAmbiguous)
+    {
+        var before = T("A", members: beforeAmbiguous ? [M("old"), M("other_old")] : [M("old")]);
+        var after = T("A", members: beforeAmbiguous ? [M("next")] : [M("next"), M("other_next")]);
+
+        var diff = Diff([before], [after]);
+
+        Assert.Equal(new MemberCounts(after.Members.Count, before.Members.Count, 0, 0, 0), diff.Summary.Members);
+        Assert.Equal(OutputWriter.Serialize(diff), OutputWriter.Serialize(Diff(
+            [before with { Members = [.. before.Members.Reverse()] }], [after with { Members = [.. after.Members.Reverse()] }])));
+    }
+
+    [Fact]
+    public void Phase5_member_rename_matching_consumes_exact_keys_and_never_trades_across_owners()
+    {
+        var old = T("A", members: [M("keep"), M("old")]);
+        var next = T("A", members: [M("keep", signature: "long keep"), M("next")]);
+
+        var diff = Diff([old, T("B", members: [M("from_b")]), T("C")],
+            [next, T("B"), T("C", members: [M("to_c")])]);
+
+        Assert.Equal(new MemberCounts(1, 1, 1, 1, 0), diff.Summary.Members);
+        Assert.Equal([("keep", States.Modified), ("next", States.Renamed)], diff.Types[0].Members.Select(m => (m.Key, m.State)));
+        Assert.Equal(States.Removed, Assert.Single(diff.Types[1].Members).State);
+        Assert.Equal(States.Added, Assert.Single(diff.Types[2].Members).State);
+    }
+
+    [Theory]
+    [InlineData("int Next(int value)", "Next(int value)", true)]
+    [InlineData("long Next(int value)", "Next(int value)", false)]
+    [InlineData("int Next(long value)", "Next(long value)", false)]
+    [InlineData("int Next(int value) const", "Next(int value) const", false)]
+    [InlineData("Next", "Next(int value)", false)]
+    public void Phase5_member_rename_matching_preserves_native_signature_compatibility(string signature, string key, bool same)
+    {
+        var before = T("A", members: [Declaration("Old", "Old(int value)", "method", "int Old(int value)")]);
+        var after = T("A", members: [Declaration("Next", key, "method", signature)]);
+
+        Assert.Equal(same ? new MemberCounts(0, 0, 0, 1, 0) : new MemberCounts(1, 1, 0, 0, 0),
+            Diff([before], [after]).Summary.Members);
+    }
+
+    [Theory]
+    [InlineData("IBox", "<,>", "<T, U>", true)]
+    [InlineData("IBox", "<>", "<T>", false)]
+    [InlineData("IElse", "<,>", "<T, U>", false)]
+    public void Phase5_member_rename_matching_respects_csharp_arity_and_explicit_interface(
+        string interfaceName, string arity, string parameters, bool same)
+    {
+        var before = T("A", language: Languages.CSharp, members:
+            [Declaration("IBox.Old", "IBox.Old<,>(int i)", "method", "string IBox.Old<T, U>(int i)")]);
+        var after = T("A", language: Languages.CSharp, members:
+            [Declaration(interfaceName + ".Next", $"{interfaceName}.Next{arity}(int i)", "method", $"string {interfaceName}.Next{parameters}(int i)")]);
+
+        Assert.Equal(same ? new MemberCounts(0, 0, 0, 1, 0) : new MemberCounts(1, 1, 0, 0, 0),
+            Diff([before], [after]).Summary.Members);
+    }
+
+    [Fact]
+    public void Phase5_member_rename_matching_handles_cpp_constructors_and_nested_parameter_literals()
+    {
+        const string args = """(Arg x = wrap(Old(")"), std::array<int, 2>{1, 2}))""";
+        var before = T("Old", members:
+        [
+            Declaration("Old", "Old(int value)", "constructor", "explicit Old(int value)"),
+            Declaration("read", "read" + args + " const", "method", "template <class T> auto read" + args + " const -> Old*"),
+            M("keep"),
+        ]);
+        var after = T("Next", members:
+        [
+            Declaration("Next", "Next(int value)", "constructor", "explicit Next(int value)"),
+            Declaration("view", "view" + args + " const", "method", "template <class T> auto view" + args + " const -> Old*"),
+            M("keep"),
+        ]);
+
+        var diff = ModelDiffer.Diff(WithLocations([before]), WithLocations([after]), new ChangeSet([], [], [], false, []),
+            TypeRenameProfile.Default with { ThresholdMilli = 600 });
+
+        var type = Assert.Single(diff.Types);
+        Assert.Equal(States.Renamed, type.State);
+        Assert.Equal(600, type.Rename?.ScoreMilli);
+        Assert.Equal([("Next(int value)", "Old(int value)"), ("view" + args + " const", "read" + args + " const")],
+            type.Members.Select(m => (m.Key, m.RenamedFromKey)));
+        Assert.All(type.Members, m => Assert.Equal(States.Renamed, m.State));
+    }
+
     [Theory]
     [InlineData(199, false)]
     [InlineData(200, true)]
@@ -327,7 +438,7 @@ public class ModelDifferTests
             At("access()", 19, 19) with { Access = "private" },
             At("kind()", 19, 19) with { Kind = "field" },
             At("modifiers()", 19, 19) with { Modifiers = ["static"] },
-            At("newKey()", 19, 19),
+            At("newKey()", 19, 19) with { Signature = "bool newKey()" },
         ]);
         var metadata = T("Metadata", file: "meta.h") with { Access = "public" };
         var before = WithLocations([oldType, metadata]);
@@ -443,7 +554,6 @@ public class ModelDifferTests
     [Fact]
     public void A_changed_parameter_list_is_a_removed_member_plus_an_added_member()
     {
-        // A parameter rename stays removed plus added until Phase 5 (D-07: key is name plus parameter text).
         var diff = Diff(
             [T("ns::A", members: [M("f(int a)", signature: "void f(int a)")])],
             [T("ns::A", members: [M("f(int b)", signature: "void f(int b)")])]);
@@ -486,10 +596,12 @@ public class ModelDifferTests
         var same = T("ns::Same", members: [M("a"), M("b")]);
         var diff = Diff(
             [same, T("ns::Gone", members: [M("g")]), T("ns::Edit", members: [M("keep"), M("drop")])],
-            [same, T("ns::New", members: [M("n1"), M("n2")]), T("ns::Edit", members: [M("keep"), M("add")])]);
+            [same, T("ns::New", members: [M("n1"), M("n2")]), T("ns::Edit", members: [M("keep"), M("add", signature: "bool add")])]);
 
         Assert.Equal(["class ns::Edit", "class ns::Gone", "class ns::New"], diff.Types.Select(t => t.Id));
         Assert.Equal(new TypeCounts(Added: 1, Removed: 1, Modified: 1, Renamed: 0, Unchanged: 1), diff.Summary.Types);
+        var edit = Assert.Single(diff.Types, t => t.Id == "class ns::Edit");
+        Assert.Equal([("add", States.Added), ("drop", States.Removed)], edit.Members.Select(m => (m.Key, m.State)));
         var members = diff.Types.SelectMany(t => t.Members).ToList();
         Assert.Equal(
             new MemberCounts(
@@ -790,11 +902,12 @@ public class ModelDifferTests
     {
         var diff = Diff(
             [T("ns::A", members: [M("gone", signature: "int gone", modifiers: ["static"]), M("edit", signature: "int edit", modifiers: [])])],
-            [T("ns::A", members: [M("new", signature: "int new", modifiers: ["virtual"]), M("edit", access: "private", signature: "int edit", modifiers: ["static", "const"])])]);
+            [T("ns::A", members: [M("new", signature: "bool new", modifiers: ["virtual"]), M("edit", access: "private", signature: "int edit", modifiers: ["static", "const"])])]);
 
         var members = Assert.Single(diff.Types).Members.ToDictionary(m => m.Key);
+        Assert.Equal(3, members.Count);
         var added = members["new"];
-        Assert.Equal(("added", null, "public", null, "int new", null), (added.State, added.AccessBefore, added.AccessAfter, added.SignatureBefore, added.SignatureAfter, added.ModifiersBefore));
+        Assert.Equal(("added", null, "public", null, "bool new", null), (added.State, added.AccessBefore, added.AccessAfter, added.SignatureBefore, added.SignatureAfter, added.ModifiersBefore));
         Assert.Equal(["virtual"], added.ModifiersAfter);
         var removed = members["gone"];
         Assert.Equal(("removed", "public", null, "int gone", null, null), (removed.State, removed.AccessBefore, removed.AccessAfter, removed.SignatureBefore, removed.SignatureAfter, removed.ModifiersAfter));
