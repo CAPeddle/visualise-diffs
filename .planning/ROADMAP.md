@@ -255,7 +255,7 @@ Plans:
   2. A removed type and an added type of the same language and kind are reported as a rename only when their score (0.5 x Jaccard(member names) + 0.2 x same file or git rename pair + 0.2 x same namespace + 0.1 x same base set) is at least 0.6 and each is the other's unique best match; ties are not renamed; members of matched types are renamed when parameter list and return type are identical and the pair is unique; the thresholds are configurable and pinned by the rename fixture.
   3. A changed dependency-package pin, detected by a configured rule, appears as a single `package updated: name old → new` node.
   4. The `diff.json` of all five synthetic fixtures matches its expected file in CI.
-**Plans:** 2/9 plans executed
+**Plans:** 3/9 plans executed
 
 Plans:
 **Wave 1**
@@ -263,7 +263,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [x] 05-02-PLAN.md — C# base-edge target integrity (W3)
-- [ ] 05-03-PLAN.md — C++ constructor classification and stable member keys (W4)
+- [x] 05-03-PLAN.md — C++ constructor classification and stable member keys (W4)
 - [ ] 05-04-PLAN.md — Type rename scoring and base-tree configuration
 
 **Wave 3** *(blocked on Wave 2 completion)*
@@ -346,7 +346,7 @@ target organisation is available; it must be recorded before Phase 7 closes. S3 
 | 2. Model Contract and Fixture Harness | 13/13 | Complete    | 2026-11-24 |
 | 3. Git Layer | 14/14 | Complete    | 2026-12-13 |
 | 4. Extractors | 15/15 | Complete    | 2026-12-12 |
-| 5. Differ | 2/9 | In Progress | - |
+| 5. Differ | 3/9 | In Progress | - |
 | 6. Node Selector | 0/TBD | Not started | - |
 | 7. Renderers | 0/TBD | Not started | - |
 | 8. Publisher | 0/TBD | Not started | - |
