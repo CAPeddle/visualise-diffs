@@ -43,7 +43,7 @@ public class ModelDifferTests
         var locations = model.Types
             .SelectMany(t => t.Members.Select(m => (Key: (t.Language, t.Id, m.Key), Value: new MemberDeclaration(t.File, m.Span))))
             .ToDictionary(e => e.Key, e => (IReadOnlyList<MemberDeclaration>)new[] { e.Value });
-        return new BuiltModel(model, locations);
+        return new BuiltModel(model, locations, new Dictionary<(string Language, string TypeId), string>());
     }
 
     sealed class CountedHunkList(IReadOnlyList<FileHunks> records) : IReadOnlyList<FileHunks>

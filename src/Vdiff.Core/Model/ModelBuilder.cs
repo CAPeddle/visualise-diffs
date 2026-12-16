@@ -8,7 +8,8 @@ internal sealed record MemberDeclaration(string Path, SourceSpan Span);
 
 internal sealed record BuiltModel(
     ModelFile Model,
-    IReadOnlyDictionary<(string Language, string TypeId, string MemberKey), IReadOnlyList<MemberDeclaration>> MemberLocations);
+    IReadOnlyDictionary<(string Language, string TypeId, string MemberKey), IReadOnlyList<MemberDeclaration>> MemberLocations,
+    IReadOnlyDictionary<(string Language, string TypeId), string> Namespaces);
 
 /// <summary>
 /// Turns what the extractors returned for one side into a model file. It is the one place that computes
@@ -58,6 +59,7 @@ public static class ModelBuilder
         var written = new Dictionary<TypeModel, ExtractedType>(ReferenceEqualityComparer.Instance);
         var memberKeys = new Dictionary<ExtractedMember, string>(ReferenceEqualityComparer.Instance);
         var memberLocations = new Dictionary<(string Language, string TypeId, string MemberKey), IReadOnlyList<MemberDeclaration>>();
+        var namespaces = new Dictionary<(string Language, string TypeId), string>();
         foreach (var inFile in extracted.GroupBy(t => t.File, StringComparer.Ordinal))
         {
             var seenInFile = new Dictionary<(string Language, string Plain), int>();
@@ -76,6 +78,10 @@ public static class ModelBuilder
                     BuildMembers(type, id, inFile.Key, memberDuplicates, memberKeys, memberLocations));
                 types.Add(model);
                 written[model] = type;
+                if (type.DeclaredNamespace is { } declaredNamespace)
+                {
+                    namespaces.Add((type.Language, id), declaredNamespace);
+                }
             }
         }
 
@@ -114,7 +120,7 @@ public static class ModelBuilder
             types,
             edges,
             duplicates));
-        return new BuiltModel(file, memberLocations);
+        return new BuiltModel(file, memberLocations, namespaces);
     }
 
     /// <summary>
@@ -174,8 +180,7 @@ public static class ModelBuilder
         Dictionary<ExtractedMember, string> finalKeys,
         Dictionary<(string Language, string TypeId, string MemberKey), IReadOnlyList<MemberDeclaration>> locations)
     {
-        // Member keys follow the same rule as type ids, with the path of the file that declares the member
-        // (for the tracer, always the type's file).
+        // Repeat suffixes retain the type's primary path for identity; overlap uses the actual declaration paths.
         var keyCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var member in type.Members)
         {
@@ -196,7 +201,11 @@ public static class ModelBuilder
             var key = Suffixed(member.Key, member.Key, keyCounts, seenInFile, file);
             finalKeys[member] = key;
             members.Add(new MemberModel(key, member.Name, member.Kind, member.Access, member.Modifiers, member.Signature, member.Span));
-            if (type.Files is not { Count: > 1 })
+            if (member.Declarations.Count > 0)
+            {
+                locations.Add((type.Language, typeId, key), member.Declarations);
+            }
+            else if (type.Files is not { Count: > 1 })
             {
                 locations.Add((type.Language, typeId, key), [new MemberDeclaration(file, member.Span)]);
             }

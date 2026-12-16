@@ -125,6 +125,7 @@ public static class CSharpSyntaxModel
                     members[index] = members[index] with
                     {
                         Modifiers = [.. members[index].Modifiers.Concat(member.Modifiers).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+                        Declarations = [.. members[index].Declarations.Concat(member.Declarations).Distinct()],
                     };
                     continue;
                 }
@@ -194,6 +195,7 @@ public static class CSharpSyntaxModel
 
         // The enclosing namespaces joined by '.', or the enclosing type's fqn inside a type.
         string _scope = "";
+        string _declaredNamespace = "";
         string? _enclosingKind;
         int _depth;
 
@@ -253,9 +255,12 @@ public static class CSharpSyntaxModel
         {
             Descend();
             var outer = _scope;
+            var outerNamespace = _declaredNamespace;
             var name = string.Concat(node.Name.DescendantTokens().Select(t => t.Text));
             _scope = outer.Length == 0 ? name : outer + "." + name;
+            _declaredNamespace = outerNamespace.Length == 0 ? name : outerNamespace + "." + name;
             VisitMembers(node.Members);
+            _declaredNamespace = outerNamespace;
             _scope = outer;
             _depth--;
         }
@@ -296,12 +301,12 @@ public static class CSharpSyntaxModel
             var memberModels = new List<ExtractedMember>();
             foreach (var member in members)
             {
-                memberModels.AddRange(Members(member, kind));
+                memberModels.AddRange(Members(member, kind).Select(WithDeclaration));
             }
 
             if (node is EnumDeclarationSyntax enumeration)
             {
-                memberModels.AddRange(Enumerators(enumeration));
+                memberModels.AddRange(Enumerators(enumeration).Select(WithDeclaration));
             }
 
             var type = new ExtractedType(
@@ -316,7 +321,10 @@ public static class CSharpSyntaxModel
                 [.. kept.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 [.. bases.Select(written => new ExtractedBase(written, null))],
                 Span(node),
-                memberModels);
+                memberModels)
+            {
+                DeclaredNamespace = _declaredNamespace,
+            };
             _walked.Add(new WalkedType(type, node));
 
             // Nested types: their scope is this type's fqn, arity marker included (README Identity, csharp).
@@ -370,9 +378,15 @@ public static class CSharpSyntaxModel
                 [.. modifiers.Where(m => !AccessKeywords.Contains(m)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 [],
                 Span(node),
-                [invoke]);
+                [WithDeclaration(invoke)])
+            {
+                DeclaredNamespace = _declaredNamespace,
+            };
             _walked.Add(new WalkedType(type, null));
         }
+
+        ExtractedMember WithDeclaration(ExtractedMember member) =>
+            member with { Declarations = [new MemberDeclaration(_path, member.Span)] };
 
         /// <summary>
         /// The members one declaration contributes. A declaration with no name is a syntax error the file's error count

@@ -142,7 +142,10 @@ public sealed record ExtractedMember(
     string Signature,
     SourceSpan Span,
     string? FieldType,
-    string? FieldTypeResolvedId);
+    string? FieldTypeResolvedId)
+{
+    internal IReadOnlyList<MemberDeclaration> Declarations { get; init; } = [];
+}
 
 /// <summary>
 /// One type of one language. <paramref name="Kind"/>, <paramref name="Name"/> and <paramref name="Scope"/>
@@ -161,7 +164,10 @@ public sealed record ExtractedType(
     IReadOnlyList<string> Modifiers,
     IReadOnlyList<ExtractedBase> Bases,
     SourceSpan Span,
-    IReadOnlyList<ExtractedMember> Members);
+    IReadOnlyList<ExtractedMember> Members)
+{
+    internal string? DeclaredNamespace { get; init; }
+}
 
 /// <summary>
 /// What one extractor produced for one side. <paramref name="Notes"/> are fixed-text run-note lines the
