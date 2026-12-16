@@ -11,8 +11,9 @@ namespace Vdiff.Core.Diff;
 /// members are matched by key (name plus parameter text). A type or member only on the head side is
 /// added, only on the base side is removed, and in both a changed access, signature or set of modifiers
 /// (R-13) is a modified member. A changed parameter list is a different key, so it reads as one member
-/// removed and one added; so does an overload or a cv-qualifier change. A matched member without a
-/// structural change is body-changed if a Git hunk overlaps a declaration on either side.
+/// removed and one added; so does an overload or a cv-qualifier change. Unmatched members of a paired
+/// type can be renamed when their name-independent signature uniquely matches. An exact-key member
+/// without a structural change is body-changed if a Git hunk overlaps a declaration on either side.
 /// Unchanged types are counted, not listed.
 /// <para>
 /// The v1 diff reports no type-level attribute change (D-20). A type matched by language and id is
@@ -107,7 +108,7 @@ public static class ModelDiffer
                 members.Count(m => m.State == States.Added),
                 members.Count(m => m.State == States.Removed),
                 members.Count(m => m.State == States.Modified),
-                0,
+                members.Count(m => m.State == States.Renamed),
                 members.Count(m => m.State == States.BodyChanged)),
             new EdgeCounts(0, 0, 0, 0, 0),
             new UnmodelledCounts(baseModel.Unmodelled.Count, headModel.Unmodelled.Count));
@@ -152,10 +153,25 @@ public static class ModelDiffer
 
         var beforeMembers = Index(b.Members, m => m.Key, Canonical.Members);
         var afterMembers = Index(a.Members, m => m.Key, Canonical.Members);
+        var memberRenames = MemberRenameMatcher.Match(a.Language, beforeMembers, afterMembers);
+        var renamedKeys = memberRenames.Values.Select(m => m.Before.Key).ToHashSet(StringComparer.Ordinal);
         var memberKeys = beforeMembers.Keys.Concat(afterMembers.Keys).Distinct(StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal);
         var memberDiffs = new List<MemberDiff>();
         foreach (var key in memberKeys)
         {
+            if (renamedKeys.Contains(key))
+            {
+                continue;
+            }
+
+            if (memberRenames.TryGetValue(key, out var rename))
+            {
+                memberDiffs.Add(new MemberDiff(key, rename.After.Name, States.Renamed,
+                    rename.Before.Access, rename.After.Access, rename.Before.Signature, rename.After.Signature,
+                    Sorted(rename.Before.Modifiers), Sorted(rename.After.Modifiers), rename.Before.Key));
+                continue;
+            }
+
             beforeMembers.TryGetValue(key, out var mb);
             afterMembers.TryGetValue(key, out var ma);
             if (mb is null)

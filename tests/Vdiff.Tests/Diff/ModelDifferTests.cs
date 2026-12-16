@@ -125,7 +125,7 @@ public class ModelDifferTests
     [Fact]
     public void Phase5_member_rename_matching_handles_cpp_constructors_and_nested_parameter_literals()
     {
-        const string args = """(Arg x = wrap(Old(")"), std::array<int, 2>{1, 2}))""";
+        const string args = """(Arg x = wrap(read(")"), std::array<int, 2>{1, 2}))""";
         var before = T("Old", members:
         [
             Declaration("Old", "Old(int value)", "constructor", "explicit Old(int value)"),
