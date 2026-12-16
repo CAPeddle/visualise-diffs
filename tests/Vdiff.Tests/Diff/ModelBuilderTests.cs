@@ -94,20 +94,31 @@ public class ModelBuilderTests
     [Fact]
     public void Phase5_W3_final_targets()
     {
-        var plain = Neutral(Languages.CSharp, "Plain", "plain.cs", "N");
-        var first = Neutral(Languages.CSharp, "Repeat", "a.cs", "N");
-        var second = first with { Span = Span(50) };
-        var third = first with { File = "b.cs" };
+        static ExtractedType Located(ExtractedType type) =>
+            type with { TypeDeclarations = [new MemberDeclaration(type.File, type.Span)] };
+
+        var plain = Located(Neutral(Languages.CSharp, "Plain", "plain.cs", "N"));
+        var first = Located(Neutral(Languages.CSharp, "Repeat", "a.cs", "N"));
+        var second = Located(first with { Span = Span(50) });
+        var third = Located(first with { File = "b.cs" });
+        const string repeat = "class N.Repeat";
         var derived = Neutral(Languages.CSharp, "Derived", "derived.cs", "N",
             new ExtractedBase("Plain", "class N.Plain"),
-            new ExtractedBase("Repeated", "class N.Repeat"),
+            new ExtractedBase("Repeated", repeat),
             new ExtractedBase("Excluded", "class N.Excluded"),
-            new ExtractedBase("Unresolved", null));
+            new ExtractedBase("Unresolved", null),
+            new ExtractedBase("ExactFile", repeat) { TargetDeclarations = third.TypeDeclarations },
+            new ExtractedBase("ExactSpan", repeat) { TargetDeclarations = second.TypeDeclarations },
+            new ExtractedBase("Ambiguous", repeat) { TargetDeclarations = [.. first.TypeDeclarations, .. third.TypeDeclarations] },
+            new ExtractedBase("ExcludedPlain", "class N.Plain") { TargetDeclarations = [new MemberDeclaration("excluded.cs", plain.Span)] },
+            new ExtractedBase("MissingEvidence", "class N.Plain") { TargetDeclarations = [] });
         var model = ModelBuilder.Build([Output("roslyn", plain, first, second, third, derived)], []);
 
         Assert.Equal(
             [
-                ("Excluded", (string?)null), ("Plain", "class N.Plain"), ("Repeated", null), ("Unresolved", null),
+                ("Ambiguous", (string?)null), ("ExactFile", "class N.Repeat#b.cs"), ("ExactSpan", "class N.Repeat#a.cs@2"),
+                ("Excluded", null), ("ExcludedPlain", null), ("MissingEvidence", null), ("Plain", "class N.Plain"),
+                ("Repeated", null), ("Unresolved", null),
             ],
             model.Edges.Select(e => (e.ToName, e.To?.Id)));
         var identities = model.Types.Select(t => new TypeRef(t.Language, t.Id)).ToHashSet();

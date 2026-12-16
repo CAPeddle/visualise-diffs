@@ -91,14 +91,16 @@ public static class ModelBuilder
             .Concat(memberDuplicates)
             .ToList();
 
-        // One base edge per written base (D-16). C++ and C++/CLI resolve by the syntax-only rule among the
-        // modelled types of the same language; C# takes the semantic extractor's resolved id as given.
+        // One base edge per written base (D-16). C++ and C++/CLI use the syntax-only rule;
+        // C# validates semantic evidence against the identities that survived extraction.
+        var csharpTargets = types.Where(t => t.Language == Languages.CSharp)
+            .ToLookup(t => t.Kind + " " + t.Fqn, StringComparer.Ordinal);
         var edges = types
             .SelectMany(type => written[type].Bases.Select(b => new EdgeModel(
                 EdgeKinds.Base,
                 new TypeRef(type.Language, type.Id),
                 type.Language == Languages.CSharp
-                    ? b.ResolvedId is null ? null : new TypeRef(type.Language, b.ResolvedId)
+                    ? ResolveCSharpBase(b, csharpTargets, written)
                     : BaseResolver.Resolve(b.Written, type, types),
                 b.Written,
                 null)))
@@ -121,6 +123,36 @@ public static class ModelBuilder
             edges,
             duplicates));
         return new BuiltModel(file, memberLocations, namespaces);
+    }
+
+    static TypeRef? ResolveCSharpBase(
+        ExtractedBase @base, ILookup<string, TypeModel> targets, IReadOnlyDictionary<TypeModel, ExtractedType> written)
+    {
+        if (@base.ResolvedId is not { } id)
+        {
+            return null;
+        }
+
+        var declarations = @base.TargetDeclarations?.ToHashSet();
+        TypeModel? match = null;
+        foreach (var candidate in targets[id])
+        {
+            if (declarations is null
+                ? !string.Equals(candidate.Id, id, StringComparison.Ordinal)
+                : !written[candidate].TypeDeclarations.Any(declarations.Contains))
+            {
+                continue;
+            }
+
+            if (match is not null)
+            {
+                return null;
+            }
+
+            match = candidate;
+        }
+
+        return match is null ? null : new TypeRef(match.Language, match.Id);
     }
 
     /// <summary>

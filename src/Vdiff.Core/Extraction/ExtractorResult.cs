@@ -126,7 +126,10 @@ public sealed record ExtractedFile(
     int? UnresolvedSymbols);
 
 /// <summary>A base type as written, and the full id of the type it names when the extractor resolved it (semantic extractors only).</summary>
-public sealed record ExtractedBase(string Written, string? ResolvedId);
+public sealed record ExtractedBase(string Written, string? ResolvedId)
+{
+    internal IReadOnlyList<MemberDeclaration>? TargetDeclarations { get; init; }
+}
 
 /// <summary>
 /// One member. <paramref name="FieldType"/> and <paramref name="FieldTypeResolvedId"/> are null for a member
@@ -167,6 +170,8 @@ public sealed record ExtractedType(
     IReadOnlyList<ExtractedMember> Members)
 {
     internal string? DeclaredNamespace { get; init; }
+
+    internal IReadOnlyList<MemberDeclaration> TypeDeclarations { get; init; } = [];
 }
 
 /// <summary>
