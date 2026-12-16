@@ -1,3 +1,4 @@
+using Vdiff.Core.Diff;
 using YamlDotNet.Serialization;
 
 namespace Vdiff.Core.Config;
@@ -36,6 +37,21 @@ public sealed class VdiffConfig
 
     [YamlMember(Alias = "rename_type")]
     public TypeRenameSection? RenameType { get; set; }
+
+    /// <summary>Manifest rules for declared package pins. A missing, null or empty list disables package comparison.</summary>
+    [YamlMember(Alias = "packages")]
+    public List<PackageRuleSection?>? Packages { get; set; }
+}
+
+public sealed class PackageRuleSection
+{
+    /// <summary><c>nuget-central</c>, <c>nuget-project</c>, <c>nuget-packages-config</c>, <c>conan-python</c> or <c>conan-text</c>.</summary>
+    [YamlMember(Alias = "kind")]
+    public string? Kind { get; set; }
+
+    /// <summary>A case-sensitive repo-relative glob, with forward slashes.</summary>
+    [YamlMember(Alias = "path")]
+    public string? Path { get; set; }
 }
 
 /// <summary>The <c>default_exclusions</c> switches; an absent switch means on.</summary>
@@ -145,6 +161,7 @@ public sealed record EffectiveConfig(
     bool FromFile)
 {
     public TypeRenameProfile RenameType { get; init; } = TypeRenameProfile.Default;
+    internal IReadOnlyList<PackageRule> PackageRules { get; init; } = [];
 
     /// <summary>The built-in defaults: no globs, no macros, every default exclusion on.</summary>
     public static EffectiveConfig Defaults { get; } = new(

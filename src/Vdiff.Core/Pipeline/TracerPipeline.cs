@@ -100,6 +100,8 @@ public static class TracerPipeline
         // fails here (D-04); the head tree's copy, if any, is never read.
         var loaded = ConfigLoader.Load(baseListing, baseExport, cliInclude, cliBlank);
         var config = loaded.Config;
+        IReadOnlyList<PackageDiff> packages = config.PackageRules.Count == 0 ? [] :
+            PackagePinReader.Compare(config.PackageRules, baseListing, baseExport, headListing, headExport);
         var scope = new ScopeFilter(config, [.. extractors.SelectMany(e => e.Extensions)]);
         var notes = new List<string>();
         if (loaded.Note is not null)
@@ -199,7 +201,7 @@ public static class TracerPipeline
             [.. extractors.Select(e => e.Run)]);
 
         return new PipelineResult(
-            baseModel.Model, headModel.Model, ModelDiffer.Diff(baseModel, headModel, changes, config.RenameType), meta, changes,
+            baseModel.Model, headModel.Model, ModelDiffer.Diff(baseModel, headModel, changes, config.RenameType, packages), meta, changes,
             baseExport, headExport, config, scope, notes);
     }
 

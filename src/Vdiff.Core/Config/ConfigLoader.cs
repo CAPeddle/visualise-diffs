@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Vdiff.Core.Cli;
+using Vdiff.Core.Diff;
 using Vdiff.Core.Git;
 using Vdiff.Core.Scope;
 using YamlDotNet.Core;
@@ -187,7 +188,66 @@ public static class ConfigLoader
             FromFile: true)
         {
             RenameType = MergeRenameType(file.RenameType),
+            PackageRules = MergePackages(file.Packages),
         };
+    }
+
+    static IReadOnlyList<PackageRule> MergePackages(List<PackageRuleSection?>? sections)
+    {
+        if (sections is null)
+        {
+            return [];
+        }
+
+        if (sections.Count > CliOptions.MaxIncludeGlobs)
+        {
+            throw new VdiffException($"packages in {FileName} must hold at most {CliOptions.MaxIncludeGlobs.ToString(CultureInfo.InvariantCulture)} rules");
+        }
+
+        const string invalidPath = $"packages.path in {FileName} must be a nonempty repository-relative glob";
+        var rules = new List<PackageRule>();
+        var seen = new HashSet<PackageRule>();
+        foreach (var section in sections)
+        {
+            if (section is null)
+            {
+                throw new VdiffException($"packages in {FileName} must hold only kind and path mappings");
+            }
+
+            if (section.Kind is not { } kind || !PackagePinReader.IsKnownKind(kind))
+            {
+                throw new VdiffException($"packages.kind in {FileName} must be a supported manifest kind");
+            }
+
+            if (section.Path is not { } path || string.IsNullOrWhiteSpace(path) || path.Length > CliOptions.MaxGlobLength ||
+                path.Any(c => char.IsControl(c) || c is ':' or '\\'))
+            {
+                throw new VdiffException(invalidPath);
+            }
+
+            string normalized;
+            try
+            {
+                normalized = ScopeFilter.Normalise(path);
+            }
+            catch (VdiffException)
+            {
+                throw new VdiffException(invalidPath);
+            }
+
+            if (string.IsNullOrWhiteSpace(normalized) || normalized.Split('/').Any(part => part is "" or "." or ".."))
+            {
+                throw new VdiffException(invalidPath);
+            }
+
+            var rule = new PackageRule(kind, normalized);
+            if (seen.Add(rule))
+            {
+                rules.Add(rule);
+            }
+        }
+
+        return rules;
     }
 
     static TypeRenameProfile MergeRenameType(TypeRenameSection? section)

@@ -43,18 +43,19 @@ public static class ModelDiffer
         "some files were excluded from both models because one side could not be read; a type moved out of an excluded file can still show as added or removed";
 
     public static DiffFile Diff(ModelFile baseModel, ModelFile headModel) =>
-        Diff(baseModel, headModel, null, [], TypeRenameProfile.Default);
+        Diff(baseModel, headModel, null, [], TypeRenameProfile.Default, []);
 
-    internal static DiffFile Diff(BuiltModel baseModel, BuiltModel headModel, ChangeSet changes, TypeRenameProfile? renameProfile = null)
+    internal static DiffFile Diff(BuiltModel baseModel, BuiltModel headModel, ChangeSet changes,
+        TypeRenameProfile? renameProfile = null, IReadOnlyList<PackageDiff>? packages = null)
     {
         var (baseHunks, headHunks) = IndexHunks(changes);
         return Diff(baseModel.Model, headModel.Model,
             new BodyEvidence(new BodySide(baseModel, baseHunks), new BodySide(headModel, headHunks)),
-            changes.Renames, renameProfile ?? TypeRenameProfile.Default);
+            changes.Renames, renameProfile ?? TypeRenameProfile.Default, packages ?? []);
     }
 
     static DiffFile Diff(ModelFile baseModel, ModelFile headModel, BodyEvidence? body,
-        IReadOnlyList<RenamePair> gitRenames, TypeRenameProfile renameProfile)
+        IReadOnlyList<RenamePair> gitRenames, TypeRenameProfile renameProfile, IReadOnlyList<PackageDiff> packages)
     {
         var baseTypes = Index(baseModel.Types, TypeKey, Canonical.Types);
         var headTypes = Index(headModel.Types, TypeKey, Canonical.Types);
@@ -125,7 +126,7 @@ public static class ModelDiffer
             warnings.Add(ExcludedFilesWarning);
         }
 
-        return Canonical.Canonicalise(new DiffFile(DiffFile.SchemaName, summary, warnings, [], changed, edges));
+        return Canonical.Canonicalise(new DiffFile(DiffFile.SchemaName, summary, warnings, packages, changed, edges));
     }
 
     static string TypeKey(TypeModel type) => type.Language + '\u0000' + type.Id;
