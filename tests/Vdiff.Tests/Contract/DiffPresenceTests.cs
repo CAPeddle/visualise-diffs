@@ -106,7 +106,7 @@ public class DiffPresenceTests
                 Edges = [.. d.Edges, new EdgeDiff(EdgeKinds.Base, new TypeRef(Languages.Cpp, "class synthetic::Same"), null, null, null, "Same", null, States.Unchanged)],
             }, "edge-unchanged-listed"),
 
-        // type-files: each side that exists must name its file.
+        // type-files: a path is present exactly for a side that exists.
         ["modified_type_without_head_file"] =
             (d => MapType(d, ModA, t => t with { HeadFile = null }), "type-files"),
         ["removed_type_without_base_file"] =
@@ -117,6 +117,10 @@ public class DiffPresenceTests
             (d => MapType(d, Disc, t => t with { BaseFile = null }), "type-files"),
         ["renamed_type_without_head_file"] =
             (d => MapType(d, Disc, t => t with { HeadFile = null }), "type-files"),
+        ["added_type_carrying_a_base_file"] =
+            (d => MapType(d, "class synthetic::Added", t => t with { BaseFile = t.HeadFile }), "type-files"),
+        ["removed_type_carrying_a_head_file"] =
+            (d => MapType(d, "class synthetic::Removed", t => t with { HeadFile = t.BaseFile }), "type-files"),
 
         // type-rename-fields: renamed_from and rename are both present exactly on a renamed type.
         ["renamed_type_without_renamed_from"] =
@@ -180,6 +184,20 @@ public class DiffPresenceTests
     };
 
     public static TheoryData<string> RowNames() => [.. Rows.Keys];
+
+    [Theory]
+    [InlineData(0, 0, 500, "score-threshold")]
+    [InlineData(1, 0, 500, "score-jaccard")]
+    [InlineData(-1, 0, 500, "score-jaccard")]
+    [InlineData(2, 1, 1000, "score-jaccard")]
+    [InlineData(3, 6, 749, "score-milli")]
+    public void Phase5_effective_presence_rules_detect_inconsistent_rename_evidence(int shared, int total, int score, string rule)
+    {
+        var diff = MapType(ContractSamples.FullDiff(), Disc, type =>
+            type with { Rename = new RenameScore(score, new MemberJaccard(shared, total), true, true, true) });
+
+        Assert.StartsWith(rule + ":", Assert.Single(DiffPresence.Problems(diff)), StringComparison.Ordinal);
+    }
 
     [Fact]
     public void The_full_and_the_empty_diff_report_no_problems()
