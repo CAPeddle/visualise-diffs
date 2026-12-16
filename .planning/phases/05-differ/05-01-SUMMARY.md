@@ -101,9 +101,9 @@ status: complete
 
 ## Task Commits
 
-1. **01.1 CLI tracer and hunk index:** `d62c606` (RED), `6ad16f1` (implementation and GREEN)
-2. **01.2 C# declaration evidence:** `1b3db92` (RED), `a02867a` (implementation and GREEN)
-3. **01.3 Range and source coverage controls:** `3b4cf1c`
+1. **Task 1: CLI tracer and hunk index** - `d62c606` (RED), `6ad16f1` (implementation and GREEN)
+2. **Task 2: C# declaration evidence** - `1b3db92` (RED), `a02867a` (implementation and GREEN)
+3. **Task 3: Range and source coverage controls** - `3b4cf1c`
 
 ## Decisions Made
 
