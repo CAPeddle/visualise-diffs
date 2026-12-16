@@ -66,7 +66,7 @@ public class ModelBuilderTests
     }
 
     [Fact]
-    public void A_csharp_base_takes_the_resolved_id_as_given_and_a_cpp_base_uses_the_syntax_only_rule()
+    public void A_csharp_base_uses_its_modelled_semantic_target_and_a_cpp_base_uses_the_syntax_only_rule()
     {
         var model = ModelBuilder.Build(
             [
@@ -76,6 +76,7 @@ public class ModelBuilderTests
                     Neutral(Languages.Cpp, "Derived", "a.h", "ns", new ExtractedBase("Base", "ignored for cpp"))),
                 Output(
                     "roslyn",
+                    Neutral(Languages.CSharp, "Other", "other.cs", "M"),
                     Neutral(Languages.CSharp, "Resolved", "a.cs", "N", new ExtractedBase("Other", "class M.Other")),
                     Neutral(Languages.CSharp, "Open", "a.cs", "N", new ExtractedBase("System.Object", null))),
             ],
@@ -88,6 +89,29 @@ public class ModelBuilderTests
                 new EdgeModel(EdgeKinds.Base, new TypeRef("csharp", "class N.Resolved"), new TypeRef("csharp", "class M.Other"), "Other", null),
             ],
             model.Edges);
+    }
+
+    [Fact]
+    public void Phase5_W3_final_targets()
+    {
+        var plain = Neutral(Languages.CSharp, "Plain", "plain.cs", "N");
+        var first = Neutral(Languages.CSharp, "Repeat", "a.cs", "N");
+        var second = first with { Span = Span(50) };
+        var third = first with { File = "b.cs" };
+        var derived = Neutral(Languages.CSharp, "Derived", "derived.cs", "N",
+            new ExtractedBase("Plain", "class N.Plain"),
+            new ExtractedBase("Repeated", "class N.Repeat"),
+            new ExtractedBase("Excluded", "class N.Excluded"),
+            new ExtractedBase("Unresolved", null));
+        var model = ModelBuilder.Build([Output("roslyn", plain, first, second, third, derived)], []);
+
+        Assert.Equal(
+            [
+                ("Excluded", (string?)null), ("Plain", "class N.Plain"), ("Repeated", null), ("Unresolved", null),
+            ],
+            model.Edges.Select(e => (e.ToName, e.To?.Id)));
+        var identities = model.Types.Select(t => new TypeRef(t.Language, t.Id)).ToHashSet();
+        Assert.All(model.Edges.Where(e => e.To is not null), e => Assert.Contains(e.To!, identities));
     }
 
     [Fact]
