@@ -9,7 +9,7 @@ namespace Vdiff.Core.Pipeline;
 
 /// <summary>
 /// The outputs of one run. <paramref name="Changes"/> carries the change list, git's rename pairs and the
-/// whitespace-blind hunks as internal records for Phase 5; no output file or schema reads them (D-18).
+/// whitespace-blind hunks as internal records; the differ uses them without exposing them in output (D-18).
 /// <paramref name="BaseExport"/> and <paramref name="HeadExport"/> are what each side's export wrote and
 /// skipped; the command line counts the skips outside the analysed scope from them.
 /// <paramref name="Config"/> is the effective configuration (the base commit's <c>.visualise-diffs.yml</c>
@@ -186,8 +186,8 @@ public static class TracerPipeline
             .Select(u => new UnmodelledEntry(u.Path, u.Reason)).ToList();
 
         // Every writer and the differ read canonical order (R-23).
-        var baseModel = Canonical.Canonicalise(ModelBuilder.Build(baseParts, unmodelledEntries));
-        var headModel = Canonical.Canonicalise(ModelBuilder.Build(headParts, unmodelledEntries));
+        var baseModel = ModelBuilder.BuildWithEvidence(baseParts, unmodelledEntries);
+        var headModel = ModelBuilder.BuildWithEvidence(headParts, unmodelledEntries);
 
         // Versions come from the extractors' own run records, not from the model, so the model can drop
         // them without this code changing.
@@ -198,7 +198,9 @@ public static class TracerPipeline
             headId,
             [.. extractors.Select(e => e.Run)]);
 
-        return new PipelineResult(baseModel, headModel, ModelDiffer.Diff(baseModel, headModel), meta, changes, baseExport, headExport, config, scope, notes);
+        return new PipelineResult(
+            baseModel.Model, headModel.Model, ModelDiffer.Diff(baseModel, headModel, changes), meta, changes,
+            baseExport, headExport, config, scope, notes);
     }
 
     /// <summary>

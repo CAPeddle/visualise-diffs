@@ -37,6 +37,118 @@ public class ModelDifferTests
     static DiffFile Diff(IEnumerable<TypeModel> before, IEnumerable<TypeModel> after) =>
         ModelDiffer.Diff(Model(before), Model(after));
 
+    static BuiltModel WithLocations(IEnumerable<TypeModel> types)
+    {
+        var model = Model(types);
+        var locations = model.Types
+            .SelectMany(t => t.Members.Select(m => (Key: (t.Language, t.Id, m.Key), Value: new MemberDeclaration(t.File, m.Span))))
+            .ToDictionary(e => e.Key, e => (IReadOnlyList<MemberDeclaration>)new[] { e.Value });
+        return new BuiltModel(model, locations);
+    }
+
+    sealed class CountedHunkList(IReadOnlyList<FileHunks> records) : IReadOnlyList<FileHunks>
+    {
+        public int Visits { get; private set; }
+        public int Count => records.Count;
+
+        public FileHunks this[int index]
+        {
+            get
+            {
+                Visits++;
+                return records[index];
+            }
+        }
+
+        public IEnumerator<FileHunks> GetEnumerator()
+        {
+            for (var index = 0; index < records.Count; index++)
+            {
+                yield return this[index];
+            }
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
+    public void Phase5_body_hunk_index_is_single_pass()
+    {
+        static ChangeEntry Entry(string path, string? before, string? after, string? oldPath = null) =>
+            new(path, oldPath, before is null ? SideKind.Absent : SideKind.Regular,
+                after is null ? SideKind.Absent : SideKind.Regular, before, after, null);
+
+        static TypeModel At(string name, string file, int line) =>
+            T(name, file: file, members: [M("f()") with { Span = new SourceSpan(0, 5, line, line) }]);
+
+        var witnesses = new (string Name, string Base, string Head, int OldLine, int NewLine)[]
+        {
+            ("Moved", "old.cpp", "new.cpp", 2, 8),
+            ("TwoPaths", "shared.cpp", "shared.cpp", 8, 5),
+            ("Union", "union.cpp", "union.cpp", 12, 12),
+            ("DeletedLines", "deleted.cpp", "other.cpp", 10, 7),
+            ("InsertedLines", "other.cpp", "inserted.cpp", 7, 10),
+            ("WideRange", "wide.cpp", "wide.cpp", int.MaxValue, 7),
+            ("LaterDuplicate", "old.cpp", "new.cpp", 9, 9),
+            ("EmptyFirst", "empty.cpp", "empty.cpp", 1, 1),
+            ("ReversedPair", "reverse.cpp", "reverse.cpp", 2, 5),
+            ("PartialPair", "partial.cpp", "partial.cpp", 2, 5),
+            ("WrongPathCase", "SHARED.cpp", "SHARED.cpp", 2, 5),
+            ("ZeroSide", "inserted.cpp", "other.cpp", 7, 7),
+        };
+        var before = WithLocations(witnesses.Select(w => At(w.Name, w.Base, w.OldLine)));
+        var after = WithLocations(witnesses.Select(w => At(w.Name, w.Head, w.NewLine)));
+
+        var entries = Enumerable.Range(0, 256)
+            .SelectMany(i => new[] { Entry($"late{i}.cpp", "a", "b"), Entry($"missing{i}.cpp", "a", $"absent{i}") })
+            .Concat([
+                Entry("new.cpp", "a", "b", "old.cpp"), Entry("shared.cpp", "a", "b"),
+                Entry("union.cpp", "a", "b"), Entry("union.cpp", "c", "d"),
+                Entry("empty.cpp", "e", "f"), Entry("reverse.cpp", "b", "a"), Entry("partial.cpp", "a", "x"),
+                Entry("deleted.cpp", "removed", null), Entry("inserted.cpp", null, "added"),
+                Entry("wide.cpp", "g", "h"),
+            ]).ToArray();
+        var records = Enumerable.Range(0, 128)
+            .Select(i => new FileHunks($"old{i}", $"new{i}", [new Hunk(1, 1, 1, 1)]))
+            .Concat([
+                new FileHunks("e", "f", []),
+                new FileHunks("e", "f", [new Hunk(1, 1, 1, 1)]),
+                new FileHunks("removed", null, [new Hunk(10, 1, 7, 0)]),
+                new FileHunks(null, "added", [new Hunk(7, 0, 10, 1)]),
+                new FileHunks("c", "d", [new Hunk(12, 1, 12, 1)]),
+                new FileHunks("g", "h", [new Hunk(int.MaxValue - 1, 4, 7, 0)]),
+                new FileHunks("a", "b", [new Hunk(2, 1, 5, 1)]),
+                new FileHunks("a", "b", [new Hunk(9, 1, 9, 1)]),
+            ]).ToArray();
+
+        var counted = new CountedHunkList(records);
+        var changes = new ChangeSet(entries, [], [], false, counted);
+        var diff = ModelDiffer.Diff(before, after, changes);
+        Assert.Equal(records.Length, counted.Visits);
+        Assert.Equal(["DeletedLines", "InsertedLines", "Moved", "TwoPaths", "Union", "WideRange"], diff.Types.Select(t => t.Fqn));
+        Assert.All(diff.Types, t =>
+        {
+            Assert.Equal(States.Modified, t.State);
+            var member = Assert.Single(t.Members);
+            Assert.Equal(("f()", States.BodyChanged), (member.Key, member.State));
+        });
+        Assert.Equal(new TypeCounts(0, 0, 6, 0, 6), diff.Summary.Types);
+        Assert.Equal(new MemberCounts(0, 0, 0, 0, 6), diff.Summary.Members);
+
+        var shuffled = new CountedHunkList(records.GroupBy(r => (r.BaseOid, r.HeadOid)).Reverse().SelectMany(g => g).ToArray());
+        var permuted = changes with { Entries = [.. entries.Reverse()], Hunks = shuffled };
+        Assert.Equal(OutputWriter.Serialize(diff), OutputWriter.Serialize(ModelDiffer.Diff(before, after, permuted)));
+        Assert.Equal(records.Length, shuffled.Visits);
+
+        var repeatedScan = new CountedHunkList(records);
+        var previousLookup = changes with { Hunks = repeatedScan };
+        foreach (var entry in entries)
+        {
+            _ = previousLookup.HunksFor(entry);
+        }
+        Assert.True(repeatedScan.Visits > records.Length);
+    }
+
     static IEnumerable<IReadOnlyList<T>> Permutations<T>(IReadOnlyList<T> items)
     {
         if (items.Count <= 1)

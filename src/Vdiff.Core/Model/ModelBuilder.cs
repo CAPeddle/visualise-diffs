@@ -4,6 +4,12 @@ using Vdiff.Core.Git;
 
 namespace Vdiff.Core.Model;
 
+internal sealed record MemberDeclaration(string Path, SourceSpan Span);
+
+internal sealed record BuiltModel(
+    ModelFile Model,
+    IReadOnlyDictionary<(string Language, string TypeId, string MemberKey), IReadOnlyList<MemberDeclaration>> MemberLocations);
+
 /// <summary>
 /// Turns what the extractors returned for one side into a model file. It is the one place that computes
 /// type ids, repeat suffixes and edges, for every language. The result is returned in canonical order
@@ -27,7 +33,10 @@ public static class ModelBuilder
 
     /// <param name="parts">What each registered extractor returned for this side.</param>
     /// <param name="unmodelled">Files the read side could not model (too large, missing object and so on).</param>
-    public static ModelFile Build(IReadOnlyList<ExtractorOutput> parts, IReadOnlyList<UnmodelledEntry> unmodelled)
+    public static ModelFile Build(IReadOnlyList<ExtractorOutput> parts, IReadOnlyList<UnmodelledEntry> unmodelled) =>
+        BuildWithEvidence(parts, unmodelled).Model;
+
+    internal static BuiltModel BuildWithEvidence(IReadOnlyList<ExtractorOutput> parts, IReadOnlyList<UnmodelledEntry> unmodelled)
     {
         var skipped = unmodelled.Concat(parts.SelectMany(p => p.Unmodelled)).ToList();
         var extracted = parts.SelectMany(p => p.Types).ToList();
@@ -48,6 +57,7 @@ public static class ModelBuilder
         var types = new List<TypeModel>();
         var written = new Dictionary<TypeModel, ExtractedType>(ReferenceEqualityComparer.Instance);
         var memberKeys = new Dictionary<ExtractedMember, string>(ReferenceEqualityComparer.Instance);
+        var memberLocations = new Dictionary<(string Language, string TypeId, string MemberKey), IReadOnlyList<MemberDeclaration>>();
         foreach (var inFile in extracted.GroupBy(t => t.File, StringComparer.Ordinal))
         {
             var seenInFile = new Dictionary<(string Language, string Plain), int>();
@@ -63,7 +73,7 @@ public static class ModelBuilder
                 var model = new TypeModel(
                     type.Language, id, fqn, type.Kind, type.Name, type.Scope, type.Access, type.Partial, type.File, type.Files,
                     type.Modifiers, [.. type.Bases.Select(b => b.Written)], type.Span,
-                    BuildMembers(type, id, inFile.Key, memberDuplicates, memberKeys));
+                    BuildMembers(type, id, inFile.Key, memberDuplicates, memberKeys, memberLocations));
                 types.Add(model);
                 written[model] = type;
             }
@@ -95,7 +105,7 @@ public static class ModelBuilder
             .SelectMany(type => written[type].Members.Select(member => AssociationResolver.Resolve(member, type, candidates, memberKeys[member])))
             .OfType<EdgeModel>());
 
-        return Canonical.Canonicalise(new ModelFile(
+        var file = Canonical.Canonicalise(new ModelFile(
             ModelFile.SchemaName,
             new ExtractionInfo(LanguageEntries(parts)),
             parts.SelectMany(p => p.Files)
@@ -104,6 +114,7 @@ public static class ModelBuilder
             types,
             edges,
             duplicates));
+        return new BuiltModel(file, memberLocations);
     }
 
     /// <summary>
@@ -159,7 +170,9 @@ public static class ModelBuilder
         type.Scope.Length == 0 ? type.Name : type.Scope + (type.Language == Languages.CSharp ? "." : "::") + type.Name;
 
     static List<MemberModel> BuildMembers(
-        ExtractedType type, string typeId, string file, List<string> duplicates, Dictionary<ExtractedMember, string> finalKeys)
+        ExtractedType type, string typeId, string file, List<string> duplicates,
+        Dictionary<ExtractedMember, string> finalKeys,
+        Dictionary<(string Language, string TypeId, string MemberKey), IReadOnlyList<MemberDeclaration>> locations)
     {
         // Member keys follow the same rule as type ids, with the path of the file that declares the member
         // (for the tracer, always the type's file).
@@ -183,6 +196,10 @@ public static class ModelBuilder
             var key = Suffixed(member.Key, member.Key, keyCounts, seenInFile, file);
             finalKeys[member] = key;
             members.Add(new MemberModel(key, member.Name, member.Kind, member.Access, member.Modifiers, member.Signature, member.Span));
+            if (type.Files is not { Count: > 1 })
+            {
+                locations.Add((type.Language, typeId, key), [new MemberDeclaration(file, member.Span)]);
+            }
         }
 
         foreach (var (key, count) in keyCounts.Where(pair => pair.Value > 1))

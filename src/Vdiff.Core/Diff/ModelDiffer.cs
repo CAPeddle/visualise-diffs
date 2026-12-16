@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 
 namespace Vdiff.Core.Diff;
@@ -9,18 +10,18 @@ namespace Vdiff.Core.Diff;
 /// members are matched by key (name plus parameter text). A type or member only on the head side is
 /// added, only on the base side is removed, and in both a changed access, signature or set of modifiers
 /// (R-13) is a modified member. A changed parameter list is a different key, so it reads as one member
-/// removed and one added; so does an overload or a cv-qualifier change. Unchanged types are counted,
-/// not listed.
+/// removed and one added; so does an overload or a cv-qualifier change. A matched member without a
+/// structural change is body-changed if a Git hunk overlaps a declaration on either side.
+/// Unchanged types are counted, not listed.
 /// <para>
 /// The v1 diff reports no type-level attribute change (D-20). A type matched by language and id is
 /// modified only when its bases or its members differ; a change to its <c>access</c>, <c>modifiers</c>,
 /// <c>partial</c> or <c>files</c> alone leaves it unchanged, counted and not listed, and
-/// <see cref="TypeDiff"/> carries no before and after pair for them. Phase 5 may add type-level change
-/// fields as optional properties inside v1.
+/// <see cref="TypeDiff"/> carries no before and after pair for them.
 /// </para>
 /// <para>
-/// Rename matching, body-changed members, edge diffing and package pins belong to Phase 5 (R-13 to
-/// R-15). Until then <c>packages</c> and <c>edges</c> stay empty, the renamed and body_changed counts
+/// Rename matching, edge diffing and package pins belong to Phase 5 (R-13 to
+/// R-15). Until then <c>packages</c> and <c>edges</c> stay empty, the renamed count
 /// and every edge count are zero, and <c>renamed_from</c> and <c>rename</c> are absent; the shape is
 /// already v1 (D-02). Edge identity is (kind, from, to_name, via) (D-23); Phase 5 keys on it.
 /// </para>
@@ -40,7 +41,16 @@ public static class ModelDiffer
     public const string ExcludedFilesWarning =
         "some files were excluded from both models because one side could not be read; a type moved out of an excluded file can still show as added or removed";
 
-    public static DiffFile Diff(ModelFile baseModel, ModelFile headModel)
+    public static DiffFile Diff(ModelFile baseModel, ModelFile headModel) => Diff(baseModel, headModel, null);
+
+    internal static DiffFile Diff(BuiltModel baseModel, BuiltModel headModel, ChangeSet changes)
+    {
+        var (baseHunks, headHunks) = IndexHunks(changes);
+        return Diff(baseModel.Model, headModel.Model,
+            new BodyEvidence(new BodySide(baseModel, baseHunks), new BodySide(headModel, headHunks)));
+    }
+
+    static DiffFile Diff(ModelFile baseModel, ModelFile headModel, BodyEvidence? body)
     {
         var baseTypes = Index(baseModel.Types, TypeKey, Canonical.Types);
         var headTypes = Index(headModel.Types, TypeKey, Canonical.Types);
@@ -52,7 +62,7 @@ public static class ModelDiffer
         {
             baseTypes.TryGetValue(key, out var before);
             headTypes.TryGetValue(key, out var after);
-            var diff = DiffType(before, after);
+            var diff = DiffType(before, after, body);
             if (diff.State == States.Unchanged)
             {
                 unchanged++;
@@ -76,7 +86,7 @@ public static class ModelDiffer
                 members.Count(m => m.State == States.Removed),
                 members.Count(m => m.State == States.Modified),
                 0,
-                0),
+                members.Count(m => m.State == States.BodyChanged)),
             new EdgeCounts(0, 0, 0, 0, 0),
             new UnmodelledCounts(baseModel.Unmodelled.Count, headModel.Unmodelled.Count));
 
@@ -95,7 +105,7 @@ public static class ModelDiffer
 
     static string TypeKey(TypeModel type) => type.Language + '\u0000' + type.Id;
 
-    static TypeDiff DiffType(TypeModel? before, TypeModel? after)
+    static TypeDiff DiffType(TypeModel? before, TypeModel? after, BodyEvidence? body)
     {
         if (before is null && after is not null)
         {
@@ -134,15 +144,22 @@ public static class ModelDiffer
             {
                 memberDiffs.Add(Removed(mb));
             }
-            else if (!string.Equals(mb.Access, ma.Access, StringComparison.Ordinal)
-                     || !string.Equals(mb.Signature, ma.Signature, StringComparison.Ordinal)
-                     || !Sorted(mb.Modifiers).SequenceEqual(Sorted(ma.Modifiers), StringComparer.Ordinal))
+            else
             {
-                // Every before and after pair is filled for a modified member, so a reader of one
-                // never has to look at a second place for the unchanged half.
-                memberDiffs.Add(new MemberDiff(
-                    key, ma.Name, States.Modified, mb.Access, ma.Access, mb.Signature, ma.Signature,
-                    Sorted(mb.Modifiers), Sorted(ma.Modifiers), null));
+                var beforeModifiers = Sorted(mb.Modifiers);
+                var afterModifiers = Sorted(ma.Modifiers);
+                var structural = !string.Equals(mb.Kind, ma.Kind, StringComparison.Ordinal)
+                                 || !string.Equals(mb.Access, ma.Access, StringComparison.Ordinal)
+                                 || !string.Equals(mb.Signature, ma.Signature, StringComparison.Ordinal)
+                                 || !beforeModifiers.SequenceEqual(afterModifiers, StringComparer.Ordinal);
+                var memberState = structural ? States.Modified :
+                    body is not null && (body.Base.Overlaps(b, key) || body.Head.Overlaps(a, key)) ? States.BodyChanged : null;
+                if (memberState is not null)
+                {
+                    memberDiffs.Add(new MemberDiff(
+                        key, ma.Name, memberState, mb.Access, ma.Access, mb.Signature, ma.Signature,
+                        beforeModifiers, afterModifiers, null));
+                }
             }
         }
 
@@ -151,6 +168,126 @@ public static class ModelDiffer
         return new TypeDiff(
             a.Language, a.Id, a.Fqn, a.Kind, state, b.File, a.File, null, null,
             new BaseChanges(basesAdded, basesRemoved), memberDiffs);
+    }
+
+    readonly record struct LineRange(long Start, long End);
+
+    sealed record BodyEvidence(BodySide Base, BodySide Head);
+
+    sealed record BodySide(BuiltModel Model, Dictionary<string, LineRange[]> Hunks)
+    {
+        public bool Overlaps(TypeModel type, string key)
+        {
+            if (!Model.MemberLocations.TryGetValue((type.Language, type.Id, key), out var declarations))
+            {
+                return false;
+            }
+
+            foreach (var declaration in declarations)
+            {
+                if (!Hunks.TryGetValue(declaration.Path, out var ranges))
+                {
+                    continue;
+                }
+
+                // Find the first disjoint interval that can reach the declaration.
+                var first = 0;
+                var past = ranges.Length;
+                while (first < past)
+                {
+                    var mid = first + (past - first) / 2;
+                    if (ranges[mid].End < declaration.Span.StartLine)
+                    {
+                        first = mid + 1;
+                    }
+                    else
+                    {
+                        past = mid;
+                    }
+                }
+
+                if (first < ranges.Length && ranges[first].Start <= declaration.Span.EndLine)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    static (Dictionary<string, LineRange[]> Base, Dictionary<string, LineRange[]> Head) IndexHunks(ChangeSet changes)
+    {
+        var byPair = new Dictionary<(string? Base, string? Head), IReadOnlyList<Hunk>>();
+        foreach (var file in changes.Hunks)
+        {
+            byPair.TryAdd((file.BaseOid, file.HeadOid), file.Hunks);
+        }
+
+        var normalized = new Dictionary<(string? Base, string? Head), (LineRange[] Base, LineRange[] Head)>();
+        var basePaths = new Dictionary<string, HashSet<LineRange[]>>(StringComparer.Ordinal);
+        var headPaths = new Dictionary<string, HashSet<LineRange[]>>(StringComparer.Ordinal);
+        foreach (var change in changes.Entries)
+        {
+            var pair = (change.BaseOid, change.HeadOid);
+            if (!normalized.TryGetValue(pair, out var ranges))
+            {
+                if (!byPair.TryGetValue(pair, out var hunks))
+                {
+                    continue;
+                }
+
+                ranges = (
+                    MergeRanges(hunks.Where(h => h.OldCount > 0).Select(h => Range(h.OldStart, h.OldCount))),
+                    MergeRanges(hunks.Where(h => h.NewCount > 0).Select(h => Range(h.NewStart, h.NewCount))));
+                normalized.Add(pair, ranges);
+            }
+
+            AddRanges(basePaths, change.BasePath, ranges.Base);
+            AddRanges(headPaths, change.Path, ranges.Head);
+        }
+
+        return (ByPath(basePaths), ByPath(headPaths));
+    }
+
+    static LineRange Range(int start, int count) => new(start, (long)start + count - 1);
+
+    static void AddRanges(Dictionary<string, HashSet<LineRange[]>> paths, string path, LineRange[] ranges)
+    {
+        if (ranges.Length == 0)
+        {
+            return;
+        }
+
+        if (!paths.TryGetValue(path, out var sources))
+        {
+            sources = [];
+            paths.Add(path, sources);
+        }
+
+        sources.Add(ranges);
+    }
+
+    static Dictionary<string, LineRange[]> ByPath(Dictionary<string, HashSet<LineRange[]>> paths) =>
+        paths.ToDictionary(p => p.Key, p => p.Value.Count == 1 ? p.Value.Single() : MergeRanges(p.Value.SelectMany(r => r)),
+            StringComparer.Ordinal);
+
+    static LineRange[] MergeRanges(IEnumerable<LineRange> ranges)
+    {
+        var merged = new List<LineRange>();
+        foreach (var range in ranges.OrderBy(r => r.Start).ThenBy(r => r.End))
+        {
+            if (merged.Count == 0 || range.Start > merged[^1].End + 1)
+            {
+                merged.Add(range);
+            }
+            else if (range.End > merged[^1].End)
+            {
+                merged[^1] = merged[^1] with { End = range.End };
+            }
+        }
+
+        return [.. merged];
     }
 
     static MemberDiff Added(MemberModel m) =>
