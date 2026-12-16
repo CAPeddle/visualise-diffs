@@ -150,11 +150,14 @@ public sealed class PackagePinReaderTests : IDisposable
                 calls = options(
                     requires="keyword/1",
                 )
+                calls = (other.
+                    self.requires("other-multiline/1"))
+                requires = 'bare-tuple/1.0', 'tuple/1.0'
                 setting = f"{ {'lookalike': '''self.requires("embedded/1")'''} }"
             """";
 
         Assert.Equal(
-            [new("called", "updated", "1.0", "[>=1 <3]@Testing/Beta"), new("list", "added", null, "1.0"),
+            [new("bare-tuple", "added", null, "1.0"), new("called", "updated", "1.0", "[>=1 <3]@Testing/Beta"), new("list", "added", null, "1.0"),
              new("list-revision", "added", null, "1.0"), new("single", "updated", "1.0", "2.0"),
              new("tuple", "added", null, "1.0")],
             Compare([PythonRule], FileAt("conanfile.py", before), FileAt("conanfile.py", after)));
@@ -211,6 +214,15 @@ public sealed class PackagePinReaderTests : IDisposable
         Assert.Equal(Incomplete, Assert.Throws<VdiffException>(() => Compare([CentralRule],
             FileAt(CentralPath, Central("1.0")),
             FileAt(CentralPath, "<!DOCTYPE Project []>\n" + Central("2.0")))).Message);
+    }
+
+    [Theory]
+    [InlineData("conan-python", "conanfile.py", "requires = 'kept/1.0'", "requires = ['kept/2.0'")]
+    [InlineData("conan-text", "conanfile.txt", "[requires]\nkept/1.0\n", "[requires\nkept/2.0\n")]
+    public void Phase5_package_reader_rejects_malformed_requirement_syntax(string kind, string path, string before, string after)
+    {
+        Assert.Equal(Incomplete, Assert.Throws<VdiffException>(() =>
+            Compare([new(kind, path)], FileAt(path, before), FileAt(path, after))).Message);
     }
 
     [Fact]
