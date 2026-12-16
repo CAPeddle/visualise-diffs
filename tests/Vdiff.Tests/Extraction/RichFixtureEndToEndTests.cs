@@ -113,14 +113,14 @@ public class RichFixtureEndToEndTests
         Assert.Empty(box.Bases.Removed);
 
         var mode = diff.Types[1];
-        Assert.Equal(["Medium"], mode.Members.Select(m => m.Key));
-        Assert.Equal(["added"], mode.Members.Select(m => m.State));
-        Assert.Equal("none", mode.Members[0].AccessAfter);
+        Assert.Equal([("Fast", States.BodyChanged), ("Medium", States.Added), ("Slow", States.BodyChanged)],
+            mode.Members.Select(m => (m.Key, m.State)));
+        Assert.Equal("none", mode.Members[1].AccessAfter);
         Assert.Empty(mode.Bases.Added);
 
         // Slot is unchanged, so it is counted and not listed.
         Assert.Equal(new TypeCounts(Added: 0, Removed: 0, Modified: 2, Renamed: 0, Unchanged: 1), diff.Summary.Types);
-        Assert.Equal(new MemberCounts(Added: 3, Removed: 1, Modified: 0, Renamed: 0, BodyChanged: 0), diff.Summary.Members);
+        Assert.Equal(new MemberCounts(Added: 3, Removed: 1, Modified: 0, Renamed: 0, BodyChanged: 2), diff.Summary.Members);
         Assert.Equal(new UnmodelledCounts(Base: 0, Head: 0), diff.Summary.Unmodelled);
         Assert.Empty(diff.Warnings);
     }

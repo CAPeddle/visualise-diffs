@@ -341,6 +341,94 @@ public class TracerEndToEndTests
     }
 
     [Theory]
+    [InlineData("comment", 4, 1, 4, 1, true)]
+    [InlineData("insert", 4, 0, 5, 1, true)]
+    [InlineData("delete", 5, 1, 4, 0, true)]
+    [InlineData("move", 4, 1, 4, 1, true)]
+    [InlineData("whitespace", 0, 0, 0, 0, false)]
+    [InlineData("out-of-line", 2, 1, 2, 1, false)]
+    public void Phase5_body_git_controls(string edit, int oldStart, int oldCount, int newStart, int newCount, bool overlaps)
+    {
+        const string header = "include/value.h";
+        const string source = "native/value.cpp";
+        const string body = """
+            struct Value {
+                int before;
+                int read() const {
+                    // before
+                    return 1;
+                }
+                int after;
+            };
+            """;
+
+        var original = body.ReplaceLineEndings("\n") + "\n";
+        var inserted = original.Replace("// before\n", "// before\n        // inserted\n", StringComparison.Ordinal);
+        using var repo = new SyntheticRepo();
+        if (edit == "out-of-line")
+        {
+            repo.Write(header, "struct Value { int read() const; };\n");
+            repo.Write(source, "#include \"value.h\"\nint Value::read() const { return 1; }\n");
+        }
+        else
+        {
+            repo.Write(header, edit == "delete" ? inserted : original);
+        }
+
+        var baseId = repo.Commit("base");
+        var oldPath = edit == "out-of-line" ? source : header;
+        var newPath = edit == "move" ? "moved/value.h" : oldPath;
+        if (edit == "move")
+        {
+            repo.Delete(oldPath);
+        }
+
+        repo.Write(newPath, edit switch
+        {
+            "comment" or "move" => original.Replace("// before", "// after", StringComparison.Ordinal),
+            "insert" => inserted,
+            "delete" => original,
+            "whitespace" => original.Replace("        return 1;", "            return 1;", StringComparison.Ordinal),
+            "out-of-line" => "#include \"value.h\"\nint Value::read() const { return 2; }\n",
+            _ => throw new ArgumentOutOfRangeException(nameof(edit)),
+        });
+        var headId = repo.Commit("head");
+        var changes = new GitObjectReader(repo.RepoDir).ListChanges(baseId, headId);
+        var entry = Assert.Single(changes.Entries);
+        Assert.Equal((oldPath, newPath), (entry.BasePath, entry.Path));
+        Assert.Equal((SideKind.Regular, SideKind.Regular), (entry.BaseKind, entry.HeadKind));
+        Assert.NotNull(entry.BaseOid);
+        Assert.NotNull(entry.HeadOid);
+        Assert.NotEqual(entry.BaseOid, entry.HeadOid);
+        if (oldCount == 0 && newCount == 0)
+        {
+            Assert.Empty(changes.Hunks);
+        }
+        else
+        {
+            var file = Assert.Single(changes.Hunks);
+            Assert.Equal((entry.BaseOid, entry.HeadOid), (file.BaseOid, file.HeadOid));
+            Assert.Equal([new Hunk(oldStart, oldCount, newStart, newCount)], file.Hunks);
+        }
+
+        var exit = RunCli(["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], out _, out var stderr);
+        Assert.Equal((0, ""), (exit, stderr));
+        var diff = ReadJson<DiffFile>(Path.Combine(repo.OutDir, "diff.json"));
+        Assert.Equal(new MemberCounts(0, 0, 0, 0, overlaps ? 1 : 0), diff.Summary.Members);
+        if (!overlaps)
+        {
+            Assert.Empty(diff.Types);
+            Assert.Equal(edit == "whitespace" ? 1 : 0, diff.Summary.Types.Unchanged);
+            return;
+        }
+
+        var changed = Assert.Single(diff.Types);
+        Assert.Equal(("struct Value", States.Modified, oldPath, newPath), (changed.Id, changed.State, changed.BaseFile, changed.HeadFile));
+        var member = Assert.Single(changed.Members);
+        Assert.Equal(("read() const", States.BodyChanged), (member.Key, member.State));
+    }
+
+    [Theory]
     [InlineData(false, Modes.Semantic)]
     [InlineData(true, Modes.SyntaxOnly)]
     public void Phase5_body_csharp_partial_declarations(bool forceSyntaxOnly, string mode)

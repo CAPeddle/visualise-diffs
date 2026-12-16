@@ -149,6 +149,58 @@ public class ModelDifferTests
         Assert.True(repeatedScan.Visits > records.Length);
     }
 
+    [Fact]
+    public void Phase5_body_ranges_and_precedence()
+    {
+        static MemberModel At(string key, int start, int end) =>
+            M(key) with { Span = new SourceSpan(0, 5, start, end) };
+
+        var oldType = T("Moved", file: "old.h", members:
+        [
+            At("deletedLine()", 6, 8), At("insertedLine()", 13, 14),
+            At("zeroCounts()", 12, 12), At("outside()", 9, 10),
+            At("signature()", 8, 8), At("access()", 8, 8), At("kind()", 8, 8), At("modifiers()", 8, 8), At("oldKey()", 8, 8),
+        ]);
+        var newType = T("Moved", file: "new.h", members:
+        [
+            At("deletedLine()", 13, 14), At("insertedLine()", 17, 19),
+            At("zeroCounts()", 15, 15), At("outside()", 16, 17),
+            At("signature()", 19, 19) with { Signature = "long signature()" },
+            At("access()", 19, 19) with { Access = "private" },
+            At("kind()", 19, 19) with { Kind = "field" },
+            At("modifiers()", 19, 19) with { Modifiers = ["static"] },
+            At("newKey()", 19, 19),
+        ]);
+        var metadata = T("Metadata", file: "meta.h") with { Access = "public" };
+        var before = WithLocations([oldType, metadata]);
+        before = before with { Model = before.Model with { Files = [Entry("old.h", 1)] } };
+        var after = WithLocations([newType, metadata with
+        {
+            Access = "private", Modifiers = ["sealed"], Partial = true, File = "other.h", Files = ["other.h"],
+        }]);
+        after = after with { Model = after.Model with { Unmodelled = [new UnmodelledEntry("skip.h", "too-large")] } };
+        var changes = new ChangeSet(
+            [new ChangeEntry("new.h", "old.h", SideKind.Regular, SideKind.Regular, "old", "new", 60)],
+            [], [], false,
+            [new FileHunks("old", "new", [new Hunk(8, 1, 15, 0), new Hunk(12, 0, 19, 1)])]);
+
+        var diff = ModelDiffer.Diff(before, after, changes);
+
+        Assert.Equal(new TypeCounts(0, 0, 1, 0, 1), diff.Summary.Types);
+        Assert.Equal(new MemberCounts(1, 1, 4, 0, 2), diff.Summary.Members);
+        Assert.Equal(["base: 1 file(s) with parse errors", "head: 1 file(s) not modelled"], diff.Warnings);
+        var changed = Assert.Single(diff.Types);
+        Assert.Equal(("class Moved", States.Modified, "old.h", "new.h"), (changed.Id, changed.State, changed.BaseFile, changed.HeadFile));
+        Assert.Equal(
+            [
+                ("access()", States.Modified), ("deletedLine()", States.BodyChanged),
+                ("insertedLine()", States.BodyChanged), ("kind()", States.Modified),
+                ("modifiers()", States.Modified), ("newKey()", States.Added),
+                ("oldKey()", States.Removed), ("signature()", States.Modified),
+            ],
+            changed.Members.Select(m => (m.Key, m.State)));
+    }
+
     static IEnumerable<IReadOnlyList<T>> Permutations<T>(IReadOnlyList<T> items)
     {
         if (items.Count <= 1)

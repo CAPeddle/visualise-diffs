@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Vdiff.Core.Cli;
 using Vdiff.Core.Config;
 using Vdiff.Core.Git;
@@ -399,7 +400,7 @@ public class ChangeSetTests
     }
 
     [Fact]
-    public void Outputs_with_rename_detection_equal_outputs_when_the_limit_turns_it_off_and_only_the_second_run_prints_the_notice()
+    public void Rename_limit_preserves_extraction_but_uses_the_hunks_Git_supplies()
     {
         using var repo = new SyntheticRepo();
         var (baseId, headId) = BuildRenamesToOtherNames(repo);
@@ -414,9 +415,89 @@ public class ChangeSetTests
         Assert.Equal("", stderrB);
         Assert.DoesNotContain(CliApp.RenameLimitLine, stdoutA);
         Assert.Equal($"vdiff: wrote {OutputWriter.FileNames.Count} files to {outPlain}\n" + ConfigLoader.NoConfigLine + CliApp.RenameLimitLine, stdoutB);
-        foreach (var name in OutputWriter.FileNames)
+        foreach (var directory in new[] { outRenamed, outPlain })
+        {
+            Assert.Equal(OutputWriter.FileNames.Order(StringComparer.Ordinal),
+                Directory.GetFiles(directory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        }
+
+        foreach (var name in new[] { "base.model.json", "head.model.json", "run.meta.json" })
         {
             Assert.Equal(File.ReadAllBytes(Path.Combine(outRenamed, name)), File.ReadAllBytes(Path.Combine(outPlain, name)));
+        }
+
+        var reader = new GitObjectReader(repo.RepoDir);
+        var paired = reader.ListChanges(baseId, headId);
+        var limited = reader.ListChanges(baseId, headId, renameLimit: 1);
+        Assert.False(paired.RenameLimitHit);
+        Assert.True(limited.RenameLimitHit);
+        Assert.Equal(3, paired.Hunks.Count);
+        Assert.Equal(6, limited.Hunks.Count);
+        Assert.Equal(3, paired.Entries.Count);
+        Assert.Equal(6, limited.Entries.Count);
+        Assert.All(paired.Entries, entry =>
+        {
+            Assert.NotNull(entry.OldPath);
+            Assert.Equal([new Hunk(5, 1, 5, 1)], paired.HunksFor(entry));
+        });
+        Assert.All(limited.Entries, entry =>
+        {
+            Assert.Null(entry.OldPath);
+            var expected = entry.BaseKind == SideKind.Absent
+                ? new Hunk(0, 0, 1, 11)
+                : new Hunk(1, 11, 0, 0);
+            Assert.Equal([expected], limited.HunksFor(entry));
+        });
+
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+        T Read<T>(string dir, string name) =>
+            JsonSerializer.Deserialize<T>(File.ReadAllText(Path.Combine(dir, name)), options)!;
+
+        var before = Read<ModelFile>(outRenamed, "base.model.json");
+        var after = Read<ModelFile>(outRenamed, "head.model.json");
+        var expectedTypes = new[]
+        {
+            (Name: "Color", OldFile: "include/color.h", NewFile: "include/paint/tint.h"),
+            (Name: "Shape", OldFile: "include/shape.h", NewFile: "include/geometry/figure.h"),
+            (Name: "Size", OldFile: "include/size.h", NewFile: "include/metrics/extent.h"),
+        };
+        foreach (var (directory, bodyChanged) in new[] { (outRenamed, 0), (outPlain, 18) })
+        {
+            var diff = Read<DiffFile>(directory, "diff.json");
+            Assert.Equal(new TypeCounts(0, 0, 3, 0, 0), diff.Summary.Types);
+            Assert.Equal(new MemberCounts(0, 0, 3, 0, bodyChanged), diff.Summary.Members);
+            Assert.Equal(expectedTypes.Select(t => (Languages.Cpp, "class " + t.Name, States.Modified, t.OldFile, t.NewFile)),
+                diff.Types.Select(t => (t.Language, t.Id, t.State, t.BaseFile, t.HeadFile)));
+            foreach (var (type, expected) in diff.Types.Zip(expectedTypes))
+            {
+                var name = expected.Name;
+                var area = $"{name}_area() const";
+                string[] expectedKeys = bodyChanged == 0 ? [area] :
+                    [$"{name}()", area, $"{name}_height() const", $"{name}_scale(int factor)", $"{name}_sides() const", $"{name}_sides_", $"{name}_width() const"];
+                Assert.Equal(expectedKeys, type.Members.Select(m => m.Key));
+                var beforeMembers = before.Types.Single(t => t.Id == type.Id).Members;
+                var afterMembers = after.Types.Single(t => t.Id == type.Id).Members;
+                foreach (var row in type.Members)
+                {
+                    var old = beforeMembers.Single(m => m.Key == row.Key);
+                    var current = afterMembers.Single(m => m.Key == row.Key);
+                    Assert.Equal((old.Access, old.Signature), (row.AccessBefore, row.SignatureBefore));
+                    Assert.Equal((current.Access, current.Signature), (row.AccessAfter, row.SignatureAfter));
+                    Assert.Equal(old.Modifiers, row.ModifiersBefore);
+                    Assert.Equal(current.Modifiers, row.ModifiersAfter);
+                    if (row.Key == area)
+                    {
+                        Assert.Equal((States.Modified, "int " + area, "long " + area),
+                            (row.State, row.SignatureBefore, row.SignatureAfter));
+                    }
+                    else
+                    {
+                        Assert.Equal((States.BodyChanged, row.AccessBefore, row.SignatureBefore),
+                            (row.State, row.AccessAfter, row.SignatureAfter));
+                        Assert.Equal(row.ModifiersBefore, row.ModifiersAfter);
+                    }
+                }
+            }
         }
     }
 
