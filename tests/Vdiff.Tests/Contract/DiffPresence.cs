@@ -11,17 +11,24 @@ namespace Vdiff.Tests.Contract;
 /// </summary>
 public static class DiffPresence
 {
-    public static IReadOnlyList<string> Problems(DiffFile diff)
+    public readonly record struct ScoreProfile(
+        int ThresholdMilli, int MemberJaccard, int SameFileOrRenamePair, int SameNamespace, int SameBases);
+
+    static readonly ScoreProfile GoldenProfile = new(600, 500, 200, 200, 100);
+
+    public static IReadOnlyList<string> Problems(DiffFile diff) => Problems(diff, GoldenProfile);
+
+    public static IReadOnlyList<string> Problems(DiffFile diff, ScoreProfile profile)
     {
         var problems = new List<string>();
-        CheckTypes(diff, problems);
+        CheckTypes(diff, profile, problems);
         CheckPackages(diff, problems);
         CheckEdges(diff, problems);
         CheckCounts(diff, problems);
         return problems;
     }
 
-    static void CheckTypes(DiffFile diff, List<string> problems)
+    static void CheckTypes(DiffFile diff, ScoreProfile profile, List<string> problems)
     {
         foreach (var type in diff.Types)
         {
@@ -29,20 +36,22 @@ public static class DiffPresence
             if (type.State == States.Unchanged)
             {
                 problems.Add($"type-unchanged-listed: {who} is listed in state unchanged; unchanged types are counted, never listed");
-            }
-
-            // base_file when the base side exists, head_file when the head side exists.
-            if (type.State is States.Removed or States.Modified or States.Renamed && type.BaseFile is null)
-            {
-                problems.Add($"type-files: {who} in state {type.State} has no base_file");
-            }
-
-            if (type.State is States.Added or States.Modified or States.Renamed && type.HeadFile is null)
-            {
-                problems.Add($"type-files: {who} in state {type.State} has no head_file");
+                continue;
             }
 
             var renamed = type.State == States.Renamed;
+            var baseSide = type.State is States.Removed or States.Modified or States.Renamed;
+            var headSide = type.State is States.Added or States.Modified or States.Renamed;
+            if (baseSide != (type.BaseFile is not null))
+            {
+                problems.Add($"type-files: {who} in state {type.State}: base_file must be {Needed(baseSide)}");
+            }
+
+            if (headSide != (type.HeadFile is not null))
+            {
+                problems.Add($"type-files: {who} in state {type.State}: head_file must be {Needed(headSide)}");
+            }
+
             if (renamed != (type.RenamedFrom is not null))
             {
                 problems.Add($"type-rename-fields: {who} in state {type.State}: renamed_from must be {Needed(renamed)}");
@@ -53,9 +62,9 @@ public static class DiffPresence
                 problems.Add($"type-rename-fields: {who} in state {type.State}: rename must be {Needed(renamed)}");
             }
 
-            if (type.Rename is { } rename && rename.ScoreMilli != ExpectedScore(rename))
+            if (renamed && type.Rename is { } rename)
             {
-                problems.Add($"score-milli: {who} has score_milli {rename.ScoreMilli}, the formula gives {ExpectedScore(rename)}");
+                CheckScore(who, rename, profile, problems);
             }
 
             foreach (var member in type.Members)
@@ -67,14 +76,34 @@ public static class DiffPresence
 
     static string Needed(bool needed) => needed ? "present" : "absent";
 
-    // 500 * shared / total (integer division, 0 when total is 0), plus 200, 200 and 100 for the three booleans.
-    static int ExpectedScore(RenameScore rename)
+    static void CheckScore(string who, RenameScore rename, ScoreProfile profile, List<string> problems)
     {
-        var jaccard = rename.MemberJaccard.Total == 0 ? 0 : 500 * rename.MemberJaccard.Shared / rename.MemberJaccard.Total;
+        var (shared, total) = rename.MemberJaccard;
+        if (total < 0 || shared < 0 || shared > total)
+        {
+            problems.Add($"score-jaccard: {who} does not have 0 <= shared <= total");
+            return;
+        }
+
+        var expected = ExpectedScore(rename, profile);
+        if (rename.ScoreMilli != expected)
+        {
+            problems.Add($"score-milli: {who} has score_milli {rename.ScoreMilli}, the formula gives {expected}");
+        }
+        else if (expected < profile.ThresholdMilli)
+        {
+            problems.Add($"score-threshold: {who} has score_milli {expected} below {profile.ThresholdMilli}");
+        }
+    }
+
+    static long ExpectedScore(RenameScore rename, ScoreProfile profile)
+    {
+        var (shared, total) = rename.MemberJaccard;
+        var jaccard = total == 0 ? 0 : (long)profile.MemberJaccard * shared / total;
         return jaccard
-            + (rename.SameFileOrRenamePair ? 200 : 0)
-            + (rename.SameNamespace ? 200 : 0)
-            + (rename.SameBases ? 100 : 0);
+            + (rename.SameFileOrRenamePair ? profile.SameFileOrRenamePair : 0)
+            + (rename.SameNamespace ? profile.SameNamespace : 0)
+            + (rename.SameBases ? profile.SameBases : 0);
     }
 
     static void CheckMember(string who, MemberDiff member, List<string> problems)
