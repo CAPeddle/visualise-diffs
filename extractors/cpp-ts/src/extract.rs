@@ -1424,8 +1424,8 @@ mod tests {
         assert_eq!(
             members(&t),
             [
-                "public method W(int)",
-                "public method W(double d)",
+                "public constructor W(int)",
+                "public constructor W(double d)",
                 "public method ~W()",
                 "public method operator int() const",
                 "public method operator==(const W&) const",
@@ -1441,9 +1441,40 @@ mod tests {
         let types = extract(
             "struct Outer { struct Inner { Inner(); }; };\ntemplate <class T> class Box { Box(T t); };\ntemplate <> struct Sp<int> { Sp(); };\n",
         );
-        assert_eq!(members(&types[1]), ["public method Inner()"]);
-        assert_eq!(members(&types[2]), ["private method Box(T t)"]);
-        assert_eq!(members(&types[3]), ["public method Sp()"]);
+        assert_eq!(members(&types[1]), ["public constructor Inner()"]);
+        assert_eq!(members(&types[2]), ["private constructor Box(T t)"]);
+        assert_eq!(members(&types[3]), ["public constructor Sp()"]);
+    }
+
+    #[test]
+    fn harden_constructors_keep_inline_identity_and_reject_typed_and_qualified_callables() {
+        let source = concat!(
+            "struct W {\n",
+            "    int value;\n",
+            "    explicit W(int n) : value(n) {}\n",
+            "    template <class T> W(T n) : value(n) {}\n",
+            "    int W(double);\n",
+            "    int Foreign::W(float);\n",
+            "    DECLARE_THING(W);\n",
+            "};\n",
+        );
+        let t = the_only_type(source);
+        assert_eq!(
+            members(&t),
+            [
+                "public field value", "public constructor W(int n)", "public constructor W(T n)",
+                "public method W(double)", "public field Foreign"
+            ]
+        );
+        for (index, declaration, signature, line) in [
+            (1, "explicit W(int n) : value(n) {}", "explicit W(int n)", 3),
+            (2, "template <class T> W(T n) : value(n) {}", "template <class T> W(T n)", 4),
+        ] {
+            let m = &t.members[index];
+            assert_eq!(m.signature, signature);
+            assert_eq!(&source[m.start_byte..m.end_byte], declaration);
+            assert_eq!((m.start_line, m.end_line), (line, line));
+        }
     }
 
     #[test]
