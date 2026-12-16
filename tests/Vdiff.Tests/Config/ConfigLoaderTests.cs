@@ -184,6 +184,64 @@ public class ConfigLoaderTests
         Assert.DoesNotContain("secret_key", message);
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("packages: []")]
+    [InlineData("packages: null")]
+    public void Phase5_package_rules_config_disables_empty_rules(string yaml) => Assert.Empty(Effective(yaml).PackageRules);
+
+    [Fact]
+    public void Phase5_package_rules_config_accepts_each_kind_and_deduplicates_normalized_paths()
+    {
+        var config = Effective("""
+            packages:
+              - {kind: nuget-central, path: './**/Directory.Packages.props'}
+              - {kind: nuget-central, path: '**/Directory.Packages.props'}
+              - {kind: nuget-project, path: 'src/**/*.csproj'}
+              - {kind: nuget-packages-config, path: packages.config}
+              - {kind: conan-python, path: conanfile.py}
+              - {kind: conan-text, path: 'nested/conanfile.txt'}
+            """);
+
+        Assert.Equal(
+            [("nuget-central", "**/Directory.Packages.props"), ("nuget-project", "src/**/*.csproj"),
+             ("nuget-packages-config", "packages.config"), ("conan-python", "conanfile.py"), ("conan-text", "nested/conanfile.txt")],
+            config.PackageRules.Select(rule => (rule.Kind, rule.Path)));
+    }
+
+    [Theory]
+    [InlineData("packages: [null]", "packages in .visualise-diffs.yml")]
+    [InlineData("packages: [private_sentinel]", "wrong value type")]
+    [InlineData("packages: {kind: nuget-central, path: props}", "wrong value type")]
+    [InlineData("packages: [{kind: null, path: props}]", "packages.kind")]
+    [InlineData("packages: [{kind: Nuget-central, path: props}]", "packages.kind")]
+    [InlineData("packages: [{kind: private_sentinel, path: props}]", "packages.kind")]
+    [InlineData("packages: [{kind: [nuget-central], path: props}]", "wrong value type")]
+    [InlineData("packages: [{kind: nuget-central, private_sentinel: bad}]", "unknown key")]
+    [InlineData("packages: [{kind: nuget-central, path: null}]", "packages.path")]
+    [InlineData("packages: [{kind: nuget-central, path: './'}]", "packages.path")]
+    [InlineData("packages: [{kind: nuget-central, path: './nested/../private_sentinel'}]", "packages.path")]
+    [InlineData("packages: [{kind: nuget-central, path: '/private_sentinel'}]", "packages.path")]
+    [InlineData("packages: [{kind: nuget-central, path: 'C:/private_sentinel'}]", "packages.path")]
+    [InlineData("packages: [{kind: nuget-central, path: 'C:private_sentinel'}]", "packages.path")]
+    public void Phase5_package_rules_config_sanitizes_invalid_values(string yaml, string expected)
+    {
+        var message = Failure(yaml);
+
+        Assert.Contains(expected, message);
+        Assert.DoesNotContain("private_sentinel", message);
+    }
+
+    [Fact]
+    public void Phase5_package_rules_config_rejects_over_limit_paths_and_lists()
+    {
+        string Rules(int count) => "packages:\n" + string.Concat(Enumerable.Repeat("  - {kind: conan-text, path: conanfile.txt}\n", count));
+
+        Assert.Single(Effective(Rules(64)).PackageRules);
+        Assert.Contains("packages in .visualise-diffs.yml", Failure(Rules(65)));
+        Assert.Contains("packages.path", Failure("packages: [{kind: conan-text, path: '" + new string('a', 513) + "'}]"));
+    }
+
     [Fact]
     public void A_list_over_its_cap_in_the_file_is_refused()
     {

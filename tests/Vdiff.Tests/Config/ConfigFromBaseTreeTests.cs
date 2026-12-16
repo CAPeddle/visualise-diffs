@@ -20,6 +20,9 @@ namespace Vdiff.Tests.Config;
 public class ConfigFromBaseTreeTests
 {
     const string HeaderPath = "include/shop/export.h";
+    const string CentralPath = "Directory.Packages.props";
+    const string InventoryError = "vdiff: package pin inventory is incomplete or inconsistent\n";
+    const string CentralPackageRule = "packages: [{kind: nuget-central, path: '**/Directory.Packages.props'}]\n";
 
     static readonly JsonSerializerOptions ReadOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
@@ -289,15 +292,14 @@ public class ConfigFromBaseTreeTests
     public void Phase5_package_only_cli()
     {
         using var repo = new SyntheticRepo();
-        const string manifest = "Directory.Packages.props";
-        repo.Write(ConfigLoader.FileName, "packages: [{kind: nuget-central, path: '**/Directory.Packages.props'}]\n");
-        repo.Write(manifest, CentralPackage("1.0.0"));
+        repo.Write(ConfigLoader.FileName, CentralPackageRule);
+        repo.Write(CentralPath, CentralPackage("1.0.0"));
         var baseId = repo.Commit("base");
         repo.Write(ConfigLoader.FileName, "packages: [{kind: head_override, path: '**'}]\n");
-        repo.Write(manifest, CentralPackage("1.1.0"));
+        repo.Write(CentralPath, CentralPackage("1.1.0"));
         var headId = repo.Commit("head");
         File.WriteAllText(Path.Combine(repo.RepoDir, ConfigLoader.FileName), "packages: working_tree_override\n");
-        File.WriteAllText(Path.Combine(repo.RepoDir, manifest), CentralPackage("9.0.0"));
+        File.WriteAllText(Path.Combine(repo.RepoDir, CentralPath), CentralPackage("9.0.0"));
 
         var exit = RunCli(repo, baseId, headId, out _, out var stderr);
 
@@ -307,6 +309,148 @@ public class ConfigFromBaseTreeTests
         Assert.Equal(new TypeCounts(0, 0, 0, 0, 0), diff.Summary.Types);
         Assert.Empty(diff.Types);
         Assert.Empty(diff.Edges);
+    }
+
+    public static TheoryData<string, string, string, string, PackageDiff[]> PackageManifests() => new()
+    {
+        {
+            "nuget-central", "nested/Directory.Packages.props", CentralPackage("1.0.0"), CentralPackage("2.0.0"),
+            [new("Synthetic.Package", "updated", "1.0.0", "2.0.0")]
+        },
+        {
+            "nuget-project", "nested/Project.csproj",
+            "<Project><ItemGroup><PackageReference Include=\"Old\" Version=\"1.2\"/></ItemGroup></Project>",
+            "<Project><ItemGroup><PackageReference Include=\"New\"><Version>2.3</Version></PackageReference></ItemGroup></Project>",
+            [new("New", "added", null, "2.3"), new("Old", "removed", "1.2", null)]
+        },
+        {
+            "nuget-packages-config", "packages.config",
+            "<packages><package id=\"Synthetic.Legacy\" version=\"1.0.0\"/></packages>",
+            "<packages><package id=\"Synthetic.Legacy\" version=\"1.0.0-rc\"/></packages>",
+            [new("Synthetic.Legacy", "updated", "1.0.0", "1.0.0-rc")]
+        },
+        {
+            "conan-python", "nested/conanfile.py",
+            "class Recipe:\n    requires = ('synthetic/1.0@fixture/Test',)\n",
+            "class Recipe:\n    def requirements(self):\n        self.requires('synthetic/1.0-\u00e9@fixture/test')\n",
+            [new("synthetic", "updated", "1.0@fixture/Test", "1.0-\u00e9@fixture/test")]
+        },
+        {
+            "conan-text", "nested/conanfile.txt",
+            "[requires]\nrevision/1#old\nchannel/[>=1 <3]@fixture/Test#old\nunchanged/1\n",
+            "[requires]\nrevision/1#new\nchannel/[>=2 <3]@fixture/test#new\nunchanged/1\n",
+            [new("channel", "updated", "[>=1 <3]@fixture/Test", "[>=2 <3]@fixture/test")]
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(PackageManifests))]
+    public void Phase5_package_inventory_cli(string kind, string path, string before, string after, PackageDiff[] expected)
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write(ConfigLoader.FileName, $"packages: [{{kind: {kind}, path: '**/{path[(path.LastIndexOf('/') + 1)..]}'}}]\n");
+        repo.Write(path, before);
+        var baseId = repo.Commit("base");
+        repo.Write(path, after);
+        var headId = repo.Commit("head");
+
+        Assert.True(RunCli(repo, baseId, headId, out _, out var stderr) == 0, stderr);
+        Assert.Empty(stderr);
+        CheckPackageRows(repo, expected);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("packages: []\n", false)]
+    [InlineData("packages: null\n", false)]
+    [InlineData(null, true)]
+    public void Phase5_package_inventory_cli_off_does_not_read_the_manifest(string? baseConfig, bool headRule)
+    {
+        using var repo = new SyntheticRepo();
+        if (baseConfig is not null)
+        {
+            repo.Write(ConfigLoader.FileName, baseConfig);
+        }
+
+        repo.Write(CentralPath, CentralPackage("1.0.0"));
+        var baseId = repo.Commit("base");
+        repo.Write(CentralPath, "<Project><synthetic-broken");
+        if (headRule)
+        {
+            repo.Write(ConfigLoader.FileName, CentralPackageRule);
+        }
+
+        var headId = repo.Commit("head");
+
+        Assert.True(RunCli(repo, baseId, headId, out _, out var stderr) == 0, stderr);
+        Assert.Empty(stderr);
+        CheckPackageRows(repo);
+    }
+
+    [Theory]
+    [InlineData("unknown-kind")]
+    [InlineData("conflict")]
+    [InlineData("missing-export")]
+    public void Phase5_package_inventory_cli_fails_instead_of_inventing_a_removal(string defect)
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write(ConfigLoader.FileName,
+            defect == "unknown-kind" ? "packages: [{kind: synthetic-private-kind, path: '**'}]\n" : CentralPackageRule);
+        repo.Write(CentralPath, CentralPackage("1.0.0"));
+        var baseId = repo.Commit("base");
+        if (defect == "missing-export")
+        {
+            repo.Write(CentralPath, new byte[ExportLimits.Default.MaxFileBytes + 1]);
+        }
+        else
+        {
+            repo.Write(CentralPath, CentralPackage("2.0.0"));
+            repo.Write("nested/Directory.Packages.props", CentralPackage("synthetic-conflict-version"));
+        }
+
+        var headId = repo.Commit("head");
+        var diagnostic = defect == "unknown-kind"
+            ? "vdiff: packages.kind in .visualise-diffs.yml must be a supported manifest kind\n"
+            : InventoryError;
+        AssertPackageFailure(repo, baseId, headId, diagnostic);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Phase5_unsafe_package_manifest_is_refused(bool nonregular)
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write(ConfigLoader.FileName, CentralPackageRule);
+        repo.Write(CentralPath, CentralPackage("1.0.0"));
+        var baseId = repo.Commit("base");
+        if (nonregular)
+        {
+            repo.AddCacheInfo("120000", repo.WriteBlob("synthetic-link-label"), CentralPath);
+        }
+        else
+        {
+            repo.Write(CentralPath, "<!DOCTYPE Project []>\n" + CentralPackage("2.0.0"));
+        }
+
+        var headId = repo.Commit("head");
+        if (nonregular)
+        {
+            var entry = Assert.Single(new TreeExporter(repo.RepoDir).List(headId).Entries, e => e.Path == CentralPath);
+            Assert.Equal("120000", entry.Mode);
+        }
+
+        AssertPackageFailure(repo, baseId, headId, InventoryError);
+    }
+
+    static void AssertPackageFailure(SyntheticRepo repo, string baseId, string headId, string diagnostic)
+    {
+        var exit = RunCli(repo, baseId, headId, out var stdout, out var stderr);
+
+        Assert.Equal(1, exit);
+        Assert.Equal(diagnostic, stderr);
+        Assert.DoesNotContain("vdiff: wrote ", stdout);
+        Assert.Empty(Directory.GetFileSystemEntries(repo.OutDir));
     }
 
     static string CentralPackage(string version) =>
