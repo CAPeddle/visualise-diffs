@@ -23,7 +23,8 @@ namespace Vdiff.Core.Diff;
 /// </para>
 /// <para>
 /// Remaining types of the same language and kind can match as reciprocal, uniquely best renames
-/// under the effective rename profile (R-14). Edge diffing and package pins are added separately.
+/// under the effective rename profile (R-14). Edges use their written identity after normalizing
+/// the base endpoints of accepted type renames; resolution changes and endpoint renames are distinct.
 /// </para>
 /// <para>
 /// The result never depends on the order of the input: every list is ordered with a total ordinal
@@ -96,6 +97,7 @@ public static class ModelDiffer
             }
         }
 
+        var (edges, edgeCounts) = EdgeDiffer.Compare(baseModel.Edges, headModel.Edges, renames);
         var members = changed.SelectMany(t => t.Members).ToList();
         var summary = new DiffSummary(
             new TypeCounts(
@@ -110,7 +112,7 @@ public static class ModelDiffer
                 members.Count(m => m.State == States.Modified),
                 members.Count(m => m.State == States.Renamed),
                 members.Count(m => m.State == States.BodyChanged)),
-            new EdgeCounts(0, 0, 0, 0, 0),
+            edgeCounts,
             new UnmodelledCounts(baseModel.Unmodelled.Count, headModel.Unmodelled.Count));
 
         var warnings = new List<string>();
@@ -123,7 +125,7 @@ public static class ModelDiffer
             warnings.Add(ExcludedFilesWarning);
         }
 
-        return Canonical.Canonicalise(new DiffFile(DiffFile.SchemaName, summary, warnings, [], changed, []));
+        return Canonical.Canonicalise(new DiffFile(DiffFile.SchemaName, summary, warnings, [], changed, edges));
     }
 
     static string TypeKey(TypeModel type) => type.Language + '\u0000' + type.Id;
