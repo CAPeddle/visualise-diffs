@@ -43,6 +43,39 @@ public class CSharpWalkerTests
         CSharpSyntaxModel.Finish([.. files.SelectMany(f => Walk(f.Source, f.Path))]);
 
     [Fact]
+    public void Phase5_W3_roslyn_declaring_evidence()
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write("src/Alpha/Alpha.csproj", Project());
+        repo.Write("src/Beta/Beta.csproj", Project());
+        repo.Write("src/Alpha/Base1.cs", "namespace Demo; partial class Base { }\n");
+        repo.Write("src/Alpha/Base2.cs", "// caf\u00e9\nnamespace Demo; partial class Base { }\n");
+        repo.Write("src/Alpha/Left.cs", "using Chosen = Demo.Left; namespace Demo; interface Left { } partial class Conflict : Chosen { }\n");
+        repo.Write("src/Alpha/Right.cs", "using Chosen = Demo.Right; namespace Demo; interface Right { } partial class Conflict : Chosen { }\n");
+        repo.Write("src/Alpha/Derived.cs", "namespace Demo; class Derived : Base { }\n");
+        repo.Write("src/Beta/Base.cs", "namespace Demo; class Base { }\n");
+        var baseId = repo.Commit("base");
+        repo.Write("src/Alpha/Derived.cs", "namespace Demo; class Derived : Base { int Added; }\n");
+        repo.Write("src/Beta/Base.cs", "namespace Demo; class Base { int Added; }\n");
+        var headId = repo.Commit("head");
+
+        var result = Run(repo, baseId, headId);
+        foreach (var model in new[] { result.Base, result.Head })
+        {
+            Assert.All(model.Files, f => Assert.Equal(Modes.Semantic, f.Mode));
+            const string chosen = "class Demo.Base#src/Alpha/Base1.cs";
+            var target = Assert.Single(model.Types, t => t.Id == chosen);
+            Assert.Equal(["src/Alpha/Base1.cs", "src/Alpha/Base2.cs"], target.Files);
+            var derived = Assert.Single(model.Edges, e => e.From.Id == "class Demo.Derived");
+            Assert.Equal("Base", derived.ToName);
+            Assert.Equal(new TypeRef(Languages.CSharp, chosen), derived.To);
+            var conflict = Assert.Single(model.Edges, e => e.From.Id == "class Demo.Conflict");
+            Assert.Equal("Chosen", conflict.ToName);
+            Assert.Null(conflict.To);
+        }
+    }
+
+    [Fact]
     public void A_partial_class_split_over_two_files_is_one_type_with_the_members_of_both_parts()
     {
         using var repo = new SyntheticRepo();
