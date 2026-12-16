@@ -234,6 +234,8 @@ suffixed, and adding a file never renumbers another definition.
 - A member key is the name, then the parameter list as written with whitespace collapsed, then any
   trailing qualifier (`width() const`, `Circle(double r)`, `operator==(const Gadget& o) const`), so
   overloads are told apart by their parameter lists.
+- A callable declared without a return type and named for its enclosing type is kind `constructor`,
+  including inline definitions and member templates. The key and signature still follow the same rules.
 - A field key is its name, with one member per declarator (`height_`).
 - A member template's key leaves out its template header, which its signature carries (`put(T t)`
   and `template <class T> void put(T t)`).

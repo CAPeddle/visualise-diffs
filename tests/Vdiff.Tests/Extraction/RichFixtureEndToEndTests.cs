@@ -149,7 +149,7 @@ public class RichFixtureEndToEndTests
             "public alias Size",
             "public field count_a",
             "public field count_b",
-            "public method Box()",
+            "public constructor Box()",
             "public method operator bool()",
             "public method operator==(const Box& other) const",
             "public method ~Box()",

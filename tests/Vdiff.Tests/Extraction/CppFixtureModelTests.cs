@@ -74,6 +74,61 @@ public class CppFixtureModelTests
     }
 
     [Fact]
+    public void Phase5_W4_real_constructor_kind_and_key()
+    {
+        const string header = """
+            // Before
+            struct Plain {
+                Plain();
+                ~Plain();
+                int read() const;
+            };
+            """;
+        const string source = """
+            // Before
+            struct Outer {
+                template <class T> struct Nested {
+                    explicit Nested(T value) : stored(value) {}
+                    int read() const { return 1; }
+                    T stored;
+                };
+            };
+            """;
+        const string headerPath = "include/plain.h";
+        const string inlinePath = "src/nested.cpp";
+        const string outOfLinePath = "src/remote.cpp";
+        using var repo = new SyntheticRepo();
+        repo.Write(headerPath, header.ReplaceLineEndings("\n") + "\n");
+        repo.Write(inlinePath, source.ReplaceLineEndings("\n") + "\n");
+        repo.Write("include/remote.h", "struct Remote { Remote(); int value; };\n");
+        repo.Write(outOfLinePath, "#include \"remote.h\"\nRemote::Remote() { value = 1; }\n");
+        var baseId = repo.Commit("base");
+        repo.Write(headerPath, header.ReplaceLineEndings("\n").Replace("// Before", "// After", StringComparison.Ordinal) + "\n");
+        repo.Write(inlinePath, source.ReplaceLineEndings("\n").Replace("// Before", "// After", StringComparison.Ordinal) + "\n");
+        repo.Write(outOfLinePath, "#include \"remote.h\"\nRemote::Remote() { value = 2; }\n");
+        var headId = repo.Commit("head");
+
+        var run = FixtureHarness.RunCli(
+            ["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], repo.OutDir);
+        Assert.Equal((0, ""), (run.ExitCode, run.Stderr));
+        foreach (var name in new[] { "base.model.json", "head.model.json" })
+        {
+            var model = ReadJson<ModelFile>(Path.Combine(repo.OutDir, name));
+            AssertEveryFileIsSyntaxOnlyCpp(model);
+            Assert.Equal([headerPath, inlinePath, outOfLinePath], model.Files.Select(f => f.Path));
+            Assert.Equal(["struct Outer", "struct Outer::Nested", "struct Plain"], model.Types.Select(t => t.Id));
+            var plain = model.Types.Single(t => t.Id == "struct Plain");
+            Assert.Equal(
+                [("Plain()", "constructor", "Plain()"), ("read() const", "method", "int read() const"), ("~Plain()", "method", "~Plain()")],
+                plain.Members.Select(m => (m.Key, m.Kind, m.Signature)));
+            var nested = model.Types.Single(t => t.Id == "struct Outer::Nested");
+            Assert.Equal(
+                [("Nested(T value)", "constructor", "explicit Nested(T value)"), ("read() const", "method", "int read() const"), ("stored", "field", "T stored")],
+                nested.Members.Select(m => (m.Key, m.Kind, m.Signature)));
+        }
+    }
+
+    [Fact]
     public void Small_cpp_models_are_syntax_only_cpp_record_the_blanked_macro_and_hold_the_golden_types()
     {
         WithModels("small-cpp", (baseModel, head, golden) =>
