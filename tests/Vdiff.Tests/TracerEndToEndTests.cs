@@ -230,7 +230,21 @@ public class TracerEndToEndTests
             Assert.Equal("vdiff-diff/v1", diffJson.RootElement.GetProperty("schema").GetString());
             Assert.All(diffJson.RootElement.GetProperty("types").EnumerateArray(), t => Assert.Equal("cpp", t.GetProperty("language").GetString()));
             Assert.Equal(0, diffJson.RootElement.GetProperty("packages").GetArrayLength());
-            Assert.Equal(0, diffJson.RootElement.GetProperty("edges").GetArrayLength());
+            var edge = Assert.Single(diffJson.RootElement.GetProperty("edges").EnumerateArray());
+            Assert.Equal(EdgeKinds.Base, edge.GetProperty("kind").GetString());
+            Assert.Equal(States.Added, edge.GetProperty("state").GetString());
+            Assert.Equal("Gadget", edge.GetProperty("to_name").GetString());
+            Assert.Equal(new TypeRef("cpp", "class shop::Widget"), edge.GetProperty("from").Deserialize<TypeRef>(ReadOptions));
+            Assert.Equal(new TypeRef("cpp", "class shop::Gadget"), edge.GetProperty("to").Deserialize<TypeRef>(ReadOptions));
+            Assert.False(edge.TryGetProperty("to_before", out _));
+            Assert.False(edge.TryGetProperty("to_after", out _));
+            Assert.False(edge.TryGetProperty("via", out _));
+            var edgeCounts = diffJson.RootElement.GetProperty("summary").GetProperty("edges");
+            Assert.Equal(1, edgeCounts.GetProperty("added").GetInt32());
+            foreach (var state in new[] { States.Removed, States.Modified, States.Renamed, States.Unchanged })
+            {
+                Assert.Equal(0, edgeCounts.GetProperty(state).GetInt32());
+            }
         }
 
         var head = ReadJson<ModelFile>(Path.Combine(repo.OutDir, "head.model.json"));
@@ -260,6 +274,11 @@ public class TracerEndToEndTests
         }
 
         AssertRunMeta(ReadJson<RunMeta>(Path.Combine(repo.OutDir, OutputWriter.MetaFile)), baseId, headId);
+        using (var meta = JsonDocument.Parse(File.ReadAllText(Path.Combine(repo.OutDir, OutputWriter.MetaFile))))
+        {
+            Assert.False(meta.RootElement.TryGetProperty("edges", out _));
+            Assert.False(meta.RootElement.TryGetProperty("summary", out _));
+        }
 
         var mermaid = File.ReadAllText(Path.Combine(repo.OutDir, "summary.mmd"));
         Assert.StartsWith("classDiagram", mermaid);
@@ -317,6 +336,42 @@ public class TracerEndToEndTests
             (member.Key, member.State, member.RenamedFromKey));
         Assert.Equal("int read(int value) const", member.SignatureBefore);
         Assert.Equal("int view(int value) const", member.SignatureAfter);
+    }
+
+    [Fact]
+    public void Phase5_edge_real_resolution_change()
+    {
+        using var repo = new SyntheticRepo();
+        const string path = "types.h";
+        const string source = "namespace one { struct Base {}; }\nstruct Carrier : Base {};\n";
+        repo.Write(path, source);
+        var baseId = repo.Commit("base");
+        repo.Write(path, source + "namespace two { struct Base {}; }\n");
+        var headId = repo.Commit("head");
+
+        Assert.Equal(0, RunCli(["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], out _, out var stderr));
+        Assert.Empty(stderr);
+
+        var oldTarget = new TypeRef(Languages.Cpp, "struct one::Base");
+        var owner = new TypeRef(Languages.Cpp, "struct Carrier");
+        var before = ReadJson<ModelFile>(Path.Combine(repo.OutDir, "base.model.json"));
+        var after = ReadJson<ModelFile>(Path.Combine(repo.OutDir, "head.model.json"));
+        Assert.Contains(before.Types, t => (t.Language, t.Id) == (oldTarget.Language, oldTarget.Id));
+        Assert.Equal(new EdgeModel(EdgeKinds.Base, owner, oldTarget, "Base", null), Assert.Single(before.Edges));
+        Assert.Equal(new EdgeModel(EdgeKinds.Base, owner, null, "Base", null), Assert.Single(after.Edges));
+        Assert.Equal(["struct Carrier", "struct one::Base", "struct two::Base"], after.Types.Select(t => t.Id));
+
+        var diff = ReadJson<DiffFile>(Path.Combine(repo.OutDir, "diff.json"));
+        Assert.Equal(new EdgeCounts(0, 0, 1, 0, 0), diff.Summary.Edges);
+        Assert.Equal(new EdgeDiff(EdgeKinds.Base, owner, null, oldTarget, null, "Base", null, States.Modified), Assert.Single(diff.Edges));
+        Assert.Equal(new TypeCounts(1, 0, 0, 0, 2), diff.Summary.Types);
+        Assert.Equal("struct two::Base", Assert.Single(diff.Types).Id);
+
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(repo.OutDir, "diff.json")));
+        var wire = Assert.Single(document.RootElement.GetProperty("edges").EnumerateArray());
+        Assert.False(wire.TryGetProperty("to", out _));
+        Assert.False(wire.TryGetProperty("to_after", out _));
+        Assert.Equal(oldTarget, wire.GetProperty("to_before").Deserialize<TypeRef>(ReadOptions));
     }
 
     [Theory]

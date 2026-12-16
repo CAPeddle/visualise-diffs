@@ -957,7 +957,7 @@ public class ModelDifferTests
     }
 
     [Fact]
-    public void Packages_and_edges_are_empty_and_the_phase_five_counts_are_zero()
+    public void Without_edge_or_package_inputs_their_diff_sections_are_empty()
     {
         var diff = Diff([T("ns::A", members: [M("x")])], [T("ns::A", members: [M("x", signature: "long x")]), T("ns::B")]);
 
@@ -974,6 +974,80 @@ public class ModelDifferTests
             Assert.Null(t.Rename);
             Assert.Equal(Languages.Cpp, t.Language);
         });
+    }
+
+    [Fact]
+    public void Phase5_edge_state_matrix_uses_full_identity_and_canonical_representatives()
+    {
+        static TypeRef Id(string name, string language = Languages.Cpp) => new(language, "class " + name);
+        static EdgeModel E(string written, TypeRef? to, string from = "Owner", string? via = null) =>
+            new(via is null ? EdgeKinds.Base : EdgeKinds.Association, Id(from), to, written, via);
+
+        var old = T("Old", members: [M("same")]);
+        var next = T("New", members: [M("same")]);
+        TypeModel[] shared = [T("Owner"), T("A"), T("B"), T("Old", language: Languages.CSharp)];
+        var before = Model([old, .. shared]) with
+        {
+            Edges =
+            [
+                E("FromMoved", Id("A"), "Old"), E("ToMoved", Id("Old"), via: "same"),
+                E("Precedence", Id("A"), "Old"), E("MappedRemoved", Id("Old"), "Old"),
+                E("Gain", null), E("Loss", Id("A")), E("Retarget", Id("A")), E("Same", null),
+                E("WrittenOld", Id("A")), E("Via", Id("B"), via: "oldKey"),
+                E("Duplicate", Id("B")), E("Duplicate", Id("A")),
+                E("Collision", Id("B"), "Old"), E("Collision", Id("A"), "New"),
+                E("CollisionEqual", Id("A"), "New"), E("CollisionEqual", Id("A"), "Old"),
+                E("OtherLanguage", Id("Old", Languages.CSharp)),
+            ],
+        };
+        var after = Model([next, .. shared]) with
+        {
+            Edges =
+            [
+                E("FromMoved", Id("A"), "New"), E("ToMoved", Id("New"), via: "same"),
+                E("Precedence", Id("B"), "New"), E("Added", Id("B"), "New"),
+                E("Gain", Id("A")), E("Loss", null), E("Retarget", Id("B")), E("Same", null),
+                E("WrittenNew", Id("A")), E("Via", Id("B"), via: "newKey"),
+                E("Duplicate", Id("A")), E("Collision", Id("A"), "New"), E("CollisionEqual", Id("A"), "New"),
+                E("OtherLanguage", Id("Old", Languages.CSharp)),
+            ],
+        };
+
+        var diff = ModelDiffer.Diff(before, after);
+
+        Assert.Equal(new TypeCounts(0, 0, 0, 1, 4), diff.Summary.Types);
+        Assert.Equal(new EdgeCounts(3, 3, 4, 3, 4), diff.Summary.Edges);
+        Assert.Equal(13, diff.Edges.Count);
+        Assert.DoesNotContain(diff.Edges, e => e.ToName is "Same" or "Duplicate" or "Collision" or "OtherLanguage");
+        var edges = diff.Edges.ToDictionary(e => (e.ToName, e.Via));
+        Assert.Equal(new EdgeDiff(EdgeKinds.Base, Id("New"), Id("A"), null, null, "FromMoved", null, States.Renamed), edges[("FromMoved", null)]);
+        Assert.Equal(new EdgeDiff(EdgeKinds.Association, Id("Owner"), Id("New"), null, null, "ToMoved", "same", States.Renamed),
+            edges[("ToMoved", "same")]);
+        Assert.Equal(new EdgeDiff(EdgeKinds.Base, Id("New"), null, Id("A"), Id("B"), "Precedence", null, States.Modified),
+            edges[("Precedence", null)]);
+        Assert.Equal(new EdgeDiff(EdgeKinds.Base, Id("New"), Id("New"), null, null, "MappedRemoved", null, States.Removed),
+            edges[("MappedRemoved", null)]);
+        Assert.Equal(new EdgeDiff(EdgeKinds.Base, Id("New"), Id("B"), null, null, "Added", null, States.Added), edges[("Added", null)]);
+        Assert.Equal((States.Modified, null, null, Id("A")), Values(edges[("Gain", null)]));
+        Assert.Equal((States.Modified, null, Id("A"), null), Values(edges[("Loss", null)]));
+        Assert.Equal((States.Modified, null, Id("A"), Id("B")), Values(edges[("Retarget", null)]));
+        Assert.Equal(States.Renamed, edges[("CollisionEqual", null)].State);
+        Assert.Equal(States.Added, edges[("Via", "newKey")].State);
+        Assert.Equal(States.Removed, edges[("Via", "oldKey")].State);
+        Assert.Equal(States.Added, edges[("WrittenNew", null)].State);
+        Assert.Equal(States.Removed, edges[("WrittenOld", null)].State);
+
+        var serialized = OutputWriter.Serialize(diff);
+        for (var seed = 0; seed < 4; seed++)
+        {
+            var rng = new Random(seed);
+            Assert.Equal(serialized, OutputWriter.Serialize(ModelDiffer.Diff(
+                before with { Edges = before.Edges.OrderBy(_ => rng.Next()).ToArray(), Types = before.Types.Reverse().ToArray() },
+                after with { Edges = after.Edges.OrderBy(_ => rng.Next()).ToArray(), Types = after.Types.Reverse().ToArray() })));
+        }
+
+        static (string State, TypeRef? To, TypeRef? Before, TypeRef? After) Values(EdgeDiff edge) =>
+            (edge.State, edge.To, edge.ToBefore, edge.ToAfter);
     }
 
     static IReadOnlyList<T> Rev<T>(bool reversed, params T[] forward) => reversed ? [.. forward.Reverse()] : forward;
