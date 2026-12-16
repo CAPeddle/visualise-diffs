@@ -1,3 +1,5 @@
+using Vdiff.Core;
+using Vdiff.Core.Config;
 using Vdiff.Core.Diff;
 using Vdiff.Core.Git;
 using Vdiff.Core.Model;
@@ -77,7 +79,12 @@ public class ModelDifferTests
         Assert.Equal(new RenameScore(666, new MemberJaccard(1, 3), true, true, true), rename.Rename);
         Assert.Empty(rename.Bases.Removed);
         Assert.Empty(rename.Bases.Added);
-        Assert.Equal(2, Diff([before with { Members = [] }], [after with { Members = [] }]).Types.Count);
+        var zeroUnion = ModelDiffer.Diff(WithLocations([before with { Members = [] }]),
+            WithLocations([after with { Members = [] }]), new ChangeSet([], [], [], false, []),
+            TypeRenameProfile.Default with { ThresholdMilli = 500 });
+        Assert.Equal(new RenameScore(500, new MemberJaccard(0, 0), true, true, true), Assert.Single(zeroUnion.Types).Rename);
+        Assert.Equal(499, TypeRenameMatcher.ScoreMilli(TypeRenameProfile.Default, int.MaxValue - 1, int.MaxValue,
+            sameFile: false, sameNamespace: false, sameBases: false));
     }
 
     [Theory]
@@ -101,10 +108,24 @@ public class ModelDifferTests
 
         var diff = Diff(before, after);
 
-        var rename = Assert.Single(diff.Types.Where(t => t.State == States.Renamed));
+        var rename = Assert.Single(diff.Types, t => t.State == States.Renamed);
         Assert.Equal(("NewBest", "OldBest", 1000), (rename.Fqn, rename.RenamedFrom?.Fqn, rename.Rename?.ScoreMilli));
         Assert.Equal(new TypeCounts(1, 1, 0, 1, 0), diff.Summary.Types);
         Assert.Equal(OutputWriter.Serialize(diff), OutputWriter.Serialize(Diff(before.Reverse(), after.Reverse())));
+    }
+
+    [Fact]
+    public void Phase5_type_rename_matching_handles_a_large_unmatched_pool_and_fails_closed_over_budget()
+    {
+        static IEnumerable<TypeModel> Candidates(string prefix, int count) =>
+            Enumerable.Range(0, count).Select(i => T($"{prefix}{i}", members: [M(i == 0 ? "shared" : $"{prefix}{i}")]));
+
+        var diff = Diff(Candidates("Old", 512), Candidates("New", 512));
+
+        Assert.Equal(new TypeCounts(511, 511, 0, 1, 0), diff.Summary.Types);
+        Assert.Equal("New0", Assert.Single(diff.Types, t => t.State == States.Renamed).Fqn);
+        var failure = Assert.Throws<VdiffException>(() => Diff(Candidates("Old", 6000), Candidates("New", 6000)));
+        Assert.Equal("type rename comparison exceeded its work limit", failure.Message);
     }
 
     [Fact]

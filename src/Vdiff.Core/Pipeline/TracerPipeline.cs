@@ -199,7 +199,7 @@ public static class TracerPipeline
             [.. extractors.Select(e => e.Run)]);
 
         return new PipelineResult(
-            baseModel.Model, headModel.Model, ModelDiffer.Diff(baseModel, headModel, changes), meta, changes,
+            baseModel.Model, headModel.Model, ModelDiffer.Diff(baseModel, headModel, changes, config.RenameType), meta, changes,
             baseExport, headExport, config, scope, notes);
     }
 

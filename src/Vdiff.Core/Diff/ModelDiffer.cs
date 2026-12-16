@@ -1,4 +1,5 @@
 using System.Globalization;
+using Vdiff.Core.Config;
 using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 
@@ -20,10 +21,8 @@ namespace Vdiff.Core.Diff;
 /// <see cref="TypeDiff"/> carries no before and after pair for them.
 /// </para>
 /// <para>
-/// Rename matching, edge diffing and package pins belong to Phase 5 (R-13 to
-/// R-15). Until then <c>packages</c> and <c>edges</c> stay empty, the renamed count
-/// and every edge count are zero, and <c>renamed_from</c> and <c>rename</c> are absent; the shape is
-/// already v1 (D-02). Edge identity is (kind, from, to_name, via) (D-23); Phase 5 keys on it.
+/// Remaining types of the same language and kind can match as reciprocal, uniquely best renames
+/// under the effective rename profile (R-14). Edge diffing and package pins are added separately.
 /// </para>
 /// <para>
 /// The result never depends on the order of the input: every list is ordered with a total ordinal
@@ -41,25 +40,48 @@ public static class ModelDiffer
     public const string ExcludedFilesWarning =
         "some files were excluded from both models because one side could not be read; a type moved out of an excluded file can still show as added or removed";
 
-    public static DiffFile Diff(ModelFile baseModel, ModelFile headModel) => Diff(baseModel, headModel, null);
+    public static DiffFile Diff(ModelFile baseModel, ModelFile headModel) =>
+        Diff(baseModel, headModel, null, [], TypeRenameProfile.Default);
 
-    internal static DiffFile Diff(BuiltModel baseModel, BuiltModel headModel, ChangeSet changes)
+    internal static DiffFile Diff(BuiltModel baseModel, BuiltModel headModel, ChangeSet changes, TypeRenameProfile? renameProfile = null)
     {
         var (baseHunks, headHunks) = IndexHunks(changes);
         return Diff(baseModel.Model, headModel.Model,
-            new BodyEvidence(new BodySide(baseModel, baseHunks), new BodySide(headModel, headHunks)));
+            new BodyEvidence(new BodySide(baseModel, baseHunks), new BodySide(headModel, headHunks)),
+            changes.Renames, renameProfile ?? TypeRenameProfile.Default);
     }
 
-    static DiffFile Diff(ModelFile baseModel, ModelFile headModel, BodyEvidence? body)
+    static DiffFile Diff(ModelFile baseModel, ModelFile headModel, BodyEvidence? body,
+        IReadOnlyList<RenamePair> gitRenames, TypeRenameProfile renameProfile)
     {
         var baseTypes = Index(baseModel.Types, TypeKey, Canonical.Types);
         var headTypes = Index(headModel.Types, TypeKey, Canonical.Types);
+        var renames = TypeRenameMatcher.Match(baseTypes, headTypes, body?.Base.Model.Namespaces,
+            body?.Head.Model.Namespaces, gitRenames, renameProfile);
+        var renamedBaseKeys = renames.Select(r => TypeKey(r.Before)).ToHashSet(StringComparer.Ordinal);
+        var renamesByHeadKey = renames.ToDictionary(r => TypeKey(r.After), StringComparer.Ordinal);
         var keys = baseTypes.Keys.Concat(headTypes.Keys).Distinct(StringComparer.Ordinal).OrderBy(k => k, StringComparer.Ordinal);
 
         var changed = new List<TypeDiff>();
         var unchanged = 0;
         foreach (var key in keys)
         {
+            if (renamedBaseKeys.Contains(key))
+            {
+                continue;
+            }
+
+            if (renamesByHeadKey.TryGetValue(key, out var rename))
+            {
+                changed.Add(DiffType(rename.Before, rename.After, body) with
+                {
+                    State = States.Renamed,
+                    RenamedFrom = new RenameSource(rename.Before.Id, rename.Before.Fqn),
+                    Rename = rename.Score,
+                });
+                continue;
+            }
+
             baseTypes.TryGetValue(key, out var before);
             headTypes.TryGetValue(key, out var after);
             var diff = DiffType(before, after, body);
@@ -79,7 +101,7 @@ public static class ModelDiffer
                 changed.Count(t => t.State == States.Added),
                 changed.Count(t => t.State == States.Removed),
                 changed.Count(t => t.State == States.Modified),
-                0,
+                renames.Count,
                 unchanged),
             new MemberCounts(
                 members.Count(m => m.State == States.Added),
