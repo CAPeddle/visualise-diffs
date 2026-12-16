@@ -280,6 +280,66 @@ public class TracerEndToEndTests
         Assert.Equal(before, RepoSnapshot.Take(repo.Root, repo.OutDir));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Phase5_body_cpp_inline_comment(bool insideMember)
+    {
+        const string path = "value.cpp";
+        const string original = """
+            // Outside before
+            struct Value {
+                int read() const {
+                    // Inside before
+                    return 1;
+                }
+                int other() const {
+                    return 2;
+                }
+            };
+            """;
+
+        using var repo = new SyntheticRepo();
+        repo.Write(path, original.ReplaceLineEndings("\n") + "\n");
+        var baseId = repo.Commit("base");
+        var marker = insideMember ? "Inside" : "Outside";
+        repo.Write(path, original.ReplaceLineEndings("\n").Replace($"{marker} before", $"{marker} after", StringComparison.Ordinal) + "\n");
+        var headId = repo.Commit("head");
+
+        var exit = RunCli(["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], out _, out var stderr);
+        Assert.True(exit == 0, stderr);
+        Assert.Equal("", stderr);
+
+        var before = Assert.Single(ReadJson<ModelFile>(Path.Combine(repo.OutDir, "base.model.json")).Types);
+        var after = Assert.Single(ReadJson<ModelFile>(Path.Combine(repo.OutDir, "head.model.json")).Types);
+        Assert.Equal("struct Value", before.Id);
+        Assert.Equal(before.Id, after.Id);
+        Assert.Equal(["other() const", "read() const"], before.Members.Select(m => m.Key));
+        Assert.Equal(before.Members.Select(m => m.Key), after.Members.Select(m => m.Key));
+
+        var diff = ReadJson<DiffFile>(Path.Combine(repo.OutDir, "diff.json"));
+        Assert.Equal(insideMember ? 1 : 0, diff.Summary.Members.BodyChanged);
+        Assert.Equal(insideMember ? 0 : 1, diff.Summary.Types.Unchanged);
+        if (!insideMember)
+        {
+            Assert.Empty(diff.Types);
+            return;
+        }
+
+        var type = Assert.Single(diff.Types);
+        Assert.Equal((after.Id, "modified", path, path), (type.Id, type.State, type.BaseFile, type.HeadFile));
+        Assert.Equal(1, diff.Summary.Types.Modified);
+        var member = Assert.Single(type.Members);
+        Assert.Equal(("read() const", "body-changed"), (member.Key, member.State));
+        Assert.Equal(before.Members[1].Access, member.AccessBefore);
+        Assert.Equal(after.Members[1].Access, member.AccessAfter);
+        Assert.Equal(before.Members[1].Signature, member.SignatureBefore);
+        Assert.Equal(after.Members[1].Signature, member.SignatureAfter);
+        Assert.Equal(member.SignatureBefore, member.SignatureAfter);
+        Assert.Equal(before.Members[1].Modifiers, member.ModifiersBefore);
+        Assert.Equal(after.Members[1].Modifiers, member.ModifiersAfter);
+    }
+
     [Fact]
     public void Cli_refuses_an_out_directory_inside_the_repository()
     {
