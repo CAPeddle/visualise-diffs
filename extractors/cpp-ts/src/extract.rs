@@ -287,7 +287,8 @@ impl Walk<'_> {
             "union_specifier" => ("union", "public"),
             _ => ("struct", "public"),
         };
-        let members = members_of(body, self.src, default_access, &name, &mut self.skipped);
+        let owner = spec.child_by_field_name("name").and_then(|n| plain_type_name(n, self.src));
+        let members = members_of(body, self.src, default_access, owner.as_deref(), &mut self.skipped);
         self.out.push(TypeInfo {
             kind,
             name: name.clone(),
@@ -381,18 +382,25 @@ fn base_names(spec: Node, src: &[u8]) -> Vec<String> {
     bases
 }
 
+fn plain_type_name(mut name: Node, src: &[u8]) -> Option<String> {
+    loop {
+        match name.kind() {
+            "qualified_identifier" | "template_type" => name = name.child_by_field_name("name")?,
+            "identifier" | "type_identifier" => return Some(text(name, src)),
+            _ => return None,
+        }
+    }
+}
+
 fn members_of(
     body: Node,
     src: &[u8],
     default_access: &'static str,
-    owner: &str,
+    owner: Option<&str>,
     skipped: &mut usize,
 ) -> Vec<MemberInfo> {
     let mut out = Vec::new();
     let mut access = default_access;
-    // A constructor is named like its class: the last `::` segment, without template arguments.
-    let owner = owner.split('<').next().unwrap_or(owner);
-    let owner = owner.rsplit("::").next().unwrap_or(owner).trim();
     member_items(body, src, owner, &mut access, &mut out, 0, skipped);
     out
 }
@@ -402,7 +410,7 @@ fn members_of(
 /// class's, a destructor's nor an operator's (`DECLARE_THING(W);`), and a declaration whose only
 /// declarator is parenthesised and whose semicolon is missing, because the macro name was read as its type
 /// (`DECLARE_THING(W) int n;`). A parenthesised field with its semicolon (`int (*p);`) stays a field.
-fn is_macro_call(decl: Node, owner: &str, src: &[u8]) -> bool {
+fn is_macro_call(decl: Node, owner: Option<&str>, src: &[u8]) -> bool {
     let mut cursor = decl.walk();
     let declarators: Vec<Node> = decl.children_by_field_name("declarator", &mut cursor).collect();
     let [declarator] = declarators.as_slice() else { return false };
@@ -415,7 +423,7 @@ fn is_macro_call(decl: Node, owner: &str, src: &[u8]) -> bool {
     match resolve(*declarator, src, 0) {
         Some(resolved) => {
             resolved.kind == "method"
-                && resolved.name != owner
+                && owner != Some(resolved.name.as_str())
                 && !resolved.name.starts_with('~')
                 && !resolved.name.starts_with("operator")
         }
@@ -426,7 +434,7 @@ fn is_macro_call(decl: Node, owner: &str, src: &[u8]) -> bool {
 fn member_items(
     container: Node,
     src: &[u8],
-    owner: &str,
+    owner: Option<&str>,
     access: &mut &'static str,
     out: &mut Vec<MemberInfo>,
     depth: usize,
@@ -452,12 +460,12 @@ fn member_items(
                 if is_macro_call(child, owner, src) {
                     *skipped += 1;
                 } else {
-                    declaration_members(child, child, "", false, src, *access, out)
+                    declaration_members(child, child, "", false, owner, src, *access, out)
                 }
             }
-            "type_definition" => declaration_members(child, child, "", true, src, *access, out),
+            "type_definition" => declaration_members(child, child, "", true, owner, src, *access, out),
             "alias_declaration" => alias_member(child, child, "", src, *access, out),
-            "template_declaration" => template_member(child, src, *access, out),
+            "template_declaration" => template_member(child, src, owner, *access, out),
             kind if PREPROC_KINDS.contains(&kind) => member_items(child, src, owner, access, out, depth + 1, skipped),
             _ => {}
         }
@@ -467,7 +475,7 @@ fn member_items(
 /// A member template: the declaration wrapped by `template <...>`. It yields the members of that
 /// declaration, spanning the whole template, with the template header in front of the signature.
 /// A nested class template has no member form here: it is a type, reached by the type descent.
-fn template_member(template: Node, src: &[u8], access: &'static str, out: &mut Vec<MemberInfo>) {
+fn template_member(template: Node, src: &[u8], owner: Option<&str>, access: &'static str, out: &mut Vec<MemberInfo>) {
     let mut cursor = template.walk();
     let inner = template.named_children(&mut cursor).find(|c| {
         matches!(c.kind(), "declaration" | "field_declaration" | "function_definition" | "alias_declaration")
@@ -477,7 +485,7 @@ fn template_member(template: Node, src: &[u8], access: &'static str, out: &mut V
     if inner.kind() == "alias_declaration" {
         alias_member(inner, template, &header, src, access, out);
     } else {
-        declaration_members(inner, template, &header, false, src, access, out);
+        declaration_members(inner, template, &header, false, owner, src, access, out);
     }
 }
 
@@ -540,6 +548,7 @@ fn declaration_members(
     span: Node,
     header: &str,
     alias: bool,
+    owner: Option<&str>,
     src: &[u8],
     access: &'static str,
     out: &mut Vec<MemberInfo>,
@@ -575,6 +584,7 @@ fn declaration_members(
     let shared_prefix = collapsed_without(src, decl.start_byte(), declarators[0].start_byte(), skip);
 
     let field_type = declared_type(decl, src);
+    let untyped_callable = declarators.len() == 1 && decl.child_by_field_name("type").is_none();
 
     for declarator in &declarators {
         let Some(resolved) = resolve(*declarator, src, 0) else { continue };
@@ -593,7 +603,17 @@ fn declaration_members(
             let own = collapse(&lossy(src, declarator.start_byte(), segment_end));
             format!("{shared_prefix} {own}")
         };
-        let (kind, key) = if alias { ("alias", resolved.name.clone()) } else { (resolved.kind, resolved.key) };
+        let (kind, key) = if alias {
+            ("alias", resolved.name.clone())
+        } else if untyped_callable
+            && declarator.kind() == "function_declarator"
+            && resolved.kind == "method"
+            && owner == Some(resolved.name.as_str())
+        {
+            ("constructor", resolved.key)
+        } else {
+            (resolved.kind, resolved.key)
+        };
         let mut item = member(resolved.name, key, kind, access, with_header(header, signature), span);
         if item.kind == "field" {
             item.field_type = field_type.clone();
