@@ -284,4 +284,68 @@ public class ConfigFromBaseTreeTests
             ["score_milli", "member_jaccard", "same_file_or_rename_pair", "same_namespace", "same_bases"],
             CheckTypeFiles(States.Renamed, oldPath, newPath).GetProperty("rename").EnumerateObject().Select(p => p.Name));
     }
+
+    [Fact]
+    public void Phase5_package_only_cli()
+    {
+        using var repo = new SyntheticRepo();
+        const string manifest = "Directory.Packages.props";
+        repo.Write(ConfigLoader.FileName, "packages: [{kind: nuget-central, path: '**/Directory.Packages.props'}]\n");
+        repo.Write(manifest, CentralPackage("1.0.0"));
+        var baseId = repo.Commit("base");
+        repo.Write(ConfigLoader.FileName, "packages: [{kind: head_override, path: '**'}]\n");
+        repo.Write(manifest, CentralPackage("1.1.0"));
+        var headId = repo.Commit("head");
+        File.WriteAllText(Path.Combine(repo.RepoDir, ConfigLoader.FileName), "packages: working_tree_override\n");
+        File.WriteAllText(Path.Combine(repo.RepoDir, manifest), CentralPackage("9.0.0"));
+
+        var exit = RunCli(repo, baseId, headId, out _, out var stderr);
+
+        Assert.True(exit == 0, stderr);
+        Assert.Empty(stderr);
+        var diff = CheckPackageRows(repo, new PackageDiff("Synthetic.Package", "updated", "1.0.0", "1.1.0"));
+        Assert.Equal(new TypeCounts(0, 0, 0, 0, 0), diff.Summary.Types);
+        Assert.Empty(diff.Types);
+        Assert.Empty(diff.Edges);
+    }
+
+    static string CentralPackage(string version) =>
+        $"<Project><ItemGroup><PackageVersion Include=\"Synthetic.Package\" Version=\"{version}\"/></ItemGroup></Project>\n";
+
+    static DiffFile CheckPackageRows(SyntheticRepo repo, params PackageDiff[] expected)
+    {
+        var text = new UTF8Encoding(false, true).GetString(File.ReadAllBytes(Path.Combine(repo.OutDir, "diff.json")));
+        Assert.Empty(SchemaSupport.Errors(SchemaSupport.DiffSchemaFile, text));
+        var diff = JsonSerializer.Deserialize<DiffFile>(text, ReadOptions);
+        Assert.NotNull(diff);
+        Assert.Empty(DiffPresence.Problems(diff));
+        Assert.Equal(expected, diff.Packages);
+
+        using var json = JsonDocument.Parse(text);
+        var rows = json.RootElement.GetProperty("packages");
+        Assert.Equal(expected.Length, rows.GetArrayLength());
+        for (var i = 0; i < expected.Length; i++)
+        {
+            var (name, state, oldVersion, newVersion) = expected[i];
+            var row = rows[i];
+            var keys = new List<string> { "name", "state" };
+            if (oldVersion is not null)
+            {
+                keys.Add("old_version");
+                Assert.Equal(oldVersion, row.GetProperty("old_version").GetString());
+            }
+
+            if (newVersion is not null)
+            {
+                keys.Add("new_version");
+                Assert.Equal(newVersion, row.GetProperty("new_version").GetString());
+            }
+
+            Assert.Equal(name, row.GetProperty("name").GetString());
+            Assert.Equal(state, row.GetProperty("state").GetString());
+            Assert.Equal(keys, row.EnumerateObject().Select(e => e.Name));
+        }
+
+        return diff;
+    }
 }
