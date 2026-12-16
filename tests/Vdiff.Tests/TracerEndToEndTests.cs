@@ -185,11 +185,11 @@ public class TracerEndToEndTests
 
     static T ReadJson<T>(string path) => JsonSerializer.Deserialize<T>(File.ReadAllText(path), ReadOptions)!;
 
-    static int RunCli(string[] args, out string stdout, out string stderr)
+    static int RunCli(string[] args, out string stdout, out string stderr, CliHooks? hooks = null)
     {
         using var outWriter = new StringWriter();
         using var errWriter = new StringWriter();
-        var exit = CliApp.Run(args, outWriter, errWriter);
+        var exit = CliApp.Run(args, outWriter, errWriter, hooks);
         stdout = outWriter.ToString();
         stderr = errWriter.ToString();
         return exit;
@@ -338,6 +338,96 @@ public class TracerEndToEndTests
         Assert.Equal(member.SignatureBefore, member.SignatureAfter);
         Assert.Equal(before.Members[1].Modifiers, member.ModifiersBefore);
         Assert.Equal(after.Members[1].Modifiers, member.ModifiersAfter);
+    }
+
+    [Theory]
+    [InlineData(false, Modes.Semantic)]
+    [InlineData(true, Modes.SyntaxOnly)]
+    public void Phase5_body_csharp_partial_declarations(bool forceSyntaxOnly, string mode)
+    {
+        const string primaryPath = "src/Split/A.cs";
+        const string implementationPath = "src/Split/B.cs";
+        const string primary = """
+            // Base context outside declarations
+            namespace Demo;
+            partial class Split
+            {
+                partial void Update();
+                int Keep()
+                {
+                    return 2;
+                }
+            }
+            """;
+        const string implementation = """
+            namespace Demo;
+            partial class Split
+            {
+                async partial void Update()
+                {
+                    // Before update
+                    await System.Threading.Tasks.Task.Yield();
+                }
+                int Duplicate() { return 1; }
+                int Duplicate()
+                {
+                    // Before second declaration
+                    return 2;
+                }
+            }
+            """;
+
+        using var repo = new SyntheticRepo();
+        repo.Write("src/Split/Split.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+              </PropertyGroup>
+            </Project>
+            """);
+        repo.Write(primaryPath, primary.ReplaceLineEndings("\n") + "\n");
+        repo.Write(implementationPath, implementation.ReplaceLineEndings("\n") + "\n");
+        var baseId = repo.Commit("base");
+        // The harmless primary-file edit keeps both parts in scope even when only changed files are walked.
+        repo.Write(primaryPath, primary.ReplaceLineEndings("\n").Replace("Base context", "Head context", StringComparison.Ordinal) + "\n");
+        repo.Write(implementationPath, "// Head-only line\n" +
+            implementation.ReplaceLineEndings("\n").Replace("Before ", "After ", StringComparison.Ordinal) + "\n");
+        var headId = repo.Commit("head");
+        var hooks = new CliHooks(GetEnvironmentVariable: name => name == BudgetSettings.SoftVariable && forceSyntaxOnly
+            ? "0"
+            : Environment.GetEnvironmentVariable(name));
+
+        var exit = RunCli(["--repo", repo.RepoDir, "--base", baseId, "--head", headId, "--out", repo.OutDir], out _, out var stderr, hooks);
+        Assert.True(exit == 0, stderr);
+        Assert.Equal("", stderr);
+
+        foreach (var modelFile in new[] { "base.model.json", "head.model.json" })
+        {
+            var path = Path.Combine(repo.OutDir, modelFile);
+            var model = ReadJson<ModelFile>(path);
+            Assert.Equal([primaryPath, implementationPath], model.Files.Select(f => f.Path));
+            Assert.All(model.Files, f => Assert.Equal(mode, f.Mode));
+            var type = Assert.Single(model.Types);
+            Assert.Equal(("class Demo.Split", primaryPath, true), (type.Id, type.File, type.Partial));
+            Assert.Equal([primaryPath, implementationPath], type.Files);
+            Assert.Equal([$"Duplicate()#{primaryPath}", $"Duplicate()#{primaryPath}@2", "Keep()", "Update()"], type.Members.Select(m => m.Key));
+            var member = type.Members.Single(m => m.Key == "Update()");
+            var memberStart = primary.ReplaceLineEndings("\n").IndexOf("partial void Update();", StringComparison.Ordinal);
+            Assert.Equal(new SourceSpan(memberStart, memberStart + "partial void Update();".Length, 5, 5), member.Span);
+            Assert.Equal("void Update()", member.Signature);
+            Assert.Equal(["async", "partial"], member.Modifiers);
+            using var json = JsonDocument.Parse(File.ReadAllText(path));
+            var members = json.RootElement.GetProperty("types")[0].GetProperty("members");
+            Assert.All(members.EnumerateArray(), m => Assert.Equal(
+                ["access", "key", "kind", "modifiers", "name", "signature", "span"],
+                m.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)));
+        }
+
+        var diff = ReadJson<DiffFile>(Path.Combine(repo.OutDir, "diff.json"));
+        Assert.Equal(new MemberCounts(0, 0, 0, 0, 2), diff.Summary.Members);
+        var changed = Assert.Single(diff.Types);
+        Assert.Equal(("class Demo.Split", "modified", primaryPath, primaryPath), (changed.Id, changed.State, changed.BaseFile, changed.HeadFile));
+        Assert.Equal([($"Duplicate()#{primaryPath}@2", "body-changed"), ("Update()", "body-changed")], changed.Members.Select(m => (m.Key, m.State)));
     }
 
     [Fact]
