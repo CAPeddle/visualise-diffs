@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Vdiff.Core.Cli;
 using Vdiff.Core.Config;
+using Vdiff.Core.Git;
 using Vdiff.Core.Model;
 using Vdiff.Tests.Support;
 
@@ -186,5 +187,61 @@ public class ConfigFromBaseTreeTests
         Assert.DoesNotContain("secret_payload", stderr);
         Assert.DoesNotContain("vdiff: wrote ", stdout);
         Assert.Empty(Directory.GetFileSystemEntries(repo.OutDir));
+    }
+
+    [Theory]
+    [InlineData(null, false, 750)]
+    [InlineData(751, false, null)]
+    [InlineData(null, true, 650)]
+    [InlineData(650, true, 650)]
+    [InlineData(651, true, null)]
+    public void Phase5_type_rename_real_config(int? threshold, bool overrideWeights, int? expectedScore)
+    {
+        using var repo = new SyntheticRepo();
+        const string oldPath = "include/old.h";
+        const string newPath = "include/new.h";
+        var padding = string.Concat(Enumerable.Range(0, 20).Select(i => $"// Unchanged synthetic header line {i}\n"));
+        string Header(string name, string extra) => padding +
+            $"namespace shop {{\nstruct {name} : public Base {{\n    int a;\n    int b;\n    int c;\n{extra}}};\n}}\n";
+        if (threshold.HasValue || overrideWeights)
+        {
+            var weights = overrideWeights
+                ? "  weights: {member_jaccard: 700, same_file_or_rename_pair: 100, same_namespace: 100, same_bases: 100}\n"
+                : "";
+            repo.Write(ConfigLoader.FileName, "rename_type:\n"
+                + (threshold is int value ? FormattableString.Invariant($"  threshold_milli: {value}\n") : "") + weights);
+        }
+
+        repo.Write(oldPath, Header("Before", "    int old1;\n    int old2;\n"));
+        var baseId = repo.Commit("base");
+        repo.Delete(oldPath);
+        repo.Write(newPath, Header("After", "    int replacement;\n"));
+        repo.Write(ConfigLoader.FileName, "rename_type: {threshold_milli: head_override}\n");
+        var headId = repo.Commit("head");
+        File.WriteAllText(Path.Combine(repo.RepoDir, ConfigLoader.FileName), "rename_type: {weights: working_tree_override}\n");
+        var pair = Assert.Single(new GitObjectReader(repo.RepoDir).ListChanges(baseId, headId).Renames);
+        Assert.Equal((oldPath, newPath), (pair.OldPath, pair.NewPath));
+
+        Assert.Equal(0, RunCli(repo, baseId, headId, out _, out var stderr));
+        Assert.Empty(stderr);
+        var path = Path.Combine(repo.OutDir, "diff.json");
+        var diff = ReadJson<DiffFile>(path);
+        Assert.Empty(diff.Warnings);
+        if (expectedScore is not int score)
+        {
+            Assert.Equal(new TypeCounts(1, 1, 0, 0, 0), diff.Summary.Types);
+            Assert.All(diff.Types, type => Assert.Null(type.Rename));
+            return;
+        }
+
+        var rename = Assert.Single(diff.Types);
+        Assert.Equal(new TypeCounts(0, 0, 0, 1, 0), diff.Summary.Types);
+        Assert.Equal(("struct shop::After", States.Renamed, oldPath, newPath), (rename.Id, rename.State, rename.BaseFile, rename.HeadFile));
+        Assert.Equal(new RenameSource("struct shop::Before", "shop::Before"), rename.RenamedFrom);
+        Assert.Equal(new RenameScore(score, new MemberJaccard(3, 6), true, true, true), rename.Rename);
+        using var json = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.Equal(
+            ["score_milli", "member_jaccard", "same_file_or_rename_pair", "same_namespace", "same_bases"],
+            json.RootElement.GetProperty("types")[0].GetProperty("rename").EnumerateObject().Select(p => p.Name));
     }
 }

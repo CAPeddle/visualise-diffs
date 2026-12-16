@@ -37,6 +37,143 @@ public class ModelDifferTests
     static DiffFile Diff(IEnumerable<TypeModel> before, IEnumerable<TypeModel> after) =>
         ModelDiffer.Diff(Model(before), Model(after));
 
+    [Theory]
+    [InlineData(199, false)]
+    [InlineData(200, true)]
+    [InlineData(201, true)]
+    public void Phase5_type_rename_matching_threshold_boundaries(int shared, bool accepted)
+    {
+        var members = Enumerable.Range(0, 500).Select(i => M($"m{i}")).ToArray();
+        var before = T("ns::Old", bases: ["OldBase"], members: members);
+        var after = T("ns::New", bases: ["NewBase"], members: members[..shared]);
+
+        var diff = Diff([before], [after]);
+
+        if (!accepted)
+        {
+            Assert.Equal(new TypeCounts(1, 1, 0, 0, 0), diff.Summary.Types);
+            return;
+        }
+
+        var rename = Assert.Single(diff.Types);
+        Assert.Equal(new TypeCounts(0, 0, 0, 1, 0), diff.Summary.Types);
+        Assert.Equal((after.Id, after.Fqn, States.Renamed, before.File, after.File),
+            (rename.Id, rename.Fqn, rename.State, rename.BaseFile, rename.HeadFile));
+        Assert.Equal(new RenameSource(before.Id, before.Fqn), rename.RenamedFrom);
+        Assert.Equal(new RenameScore(400 + shared, new MemberJaccard(shared, 500), true, true, false), rename.Rename);
+        Assert.Equal(["OldBase"], rename.Bases.Removed);
+        Assert.Equal(["NewBase"], rename.Bases.Added);
+        Assert.Equal(500 - shared, diff.Summary.Members.Removed);
+    }
+
+    [Fact]
+    public void Phase5_type_rename_matching_compares_distinct_ordinals_and_floors_the_fraction()
+    {
+        var before = T("ns::Old", bases: ["A", "B", "A"], members: [M("x()"), M("x(int)"), M("Y")]);
+        var after = T("ns::New", bases: ["B", "A"], members: [M("x(double)"), M("y")]);
+
+        var rename = Assert.Single(Diff([before], [after]).Types);
+
+        Assert.Equal(new RenameScore(666, new MemberJaccard(1, 3), true, true, true), rename.Rename);
+        Assert.Empty(rename.Bases.Removed);
+        Assert.Empty(rename.Bases.Added);
+        Assert.Equal(2, Diff([before with { Members = [] }], [after with { Members = [] }]).Types.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Phase5_type_rename_matching_rejects_ties_from_either_side(bool beforeTie)
+    {
+        var old = T("Old", members: [M("x")]);
+        var next = T("New", members: [M("x")]);
+        TypeModel[] before = beforeTie ? [old] : [old, old with { Id = "class OtherOld", Fqn = "OtherOld" }];
+        TypeModel[] after = beforeTie ? [next, next with { Id = "class OtherNew", Fqn = "OtherNew" }] : [next];
+
+        Assert.Equal(new TypeCounts(after.Length, before.Length, 0, 0, 0), Diff(before, after).Summary.Types);
+    }
+
+    [Fact]
+    public void Phase5_type_rename_matching_uses_mutual_bests_without_retry_or_input_order()
+    {
+        TypeModel[] before = [T("OldBest", members: [M("a"), M("b"), M("c")]), T("OldOther", members: [M("b"), M("c")])];
+        TypeModel[] after = [T("NewBest", members: [M("a"), M("b"), M("c")]), T("NewOther", members: [M("a"), M("c")])];
+
+        var diff = Diff(before, after);
+
+        var rename = Assert.Single(diff.Types.Where(t => t.State == States.Renamed));
+        Assert.Equal(("NewBest", "OldBest", 1000), (rename.Fqn, rename.RenamedFrom?.Fqn, rename.Rename?.ScoreMilli));
+        Assert.Equal(new TypeCounts(1, 1, 0, 1, 0), diff.Summary.Types);
+        Assert.Equal(OutputWriter.Serialize(diff), OutputWriter.Serialize(Diff(before.Reverse(), after.Reverse())));
+    }
+
+    [Fact]
+    public void Phase5_type_rename_matching_reserves_exact_keys_and_separates_language_and_kind()
+    {
+        var exact = T("Exact", members: [M("q")]);
+        var old = T("Old", members: [M("x")]);
+        var replacement = exact with { Members = old.Members };
+        var otherLanguage = T("NewManaged", language: Languages.CSharp, members: old.Members);
+        var otherKind = T("NewStruct", kind: "struct", members: old.Members);
+
+        var diff = Diff([exact, old], [replacement, otherLanguage, otherKind]);
+
+        Assert.Equal(new TypeCounts(2, 1, 1, 0, 0), diff.Summary.Types);
+        Assert.Contains(diff.Types, t => t.Id == exact.Id && t.State == States.Modified);
+    }
+
+    [Theory]
+    [InlineData("a.h", 20, true)]
+    [InlineData("b.h", 20, false)]
+    [InlineData("a.h", 150, false)]
+    public void Phase5_type_rename_matching_native_scope_requires_a_containing_declaration(
+        string oldOwnerFile, int oldInnerStart, bool sameNamespace)
+    {
+        var oldOwner = T("ns::A", file: oldOwnerFile);
+        var newOwner = T("ns::B", start: 200);
+        var old = T("ns::A::Old", start: oldInnerStart, members: [M("x")]) with
+        {
+            Span = new SourceSpan(oldInnerStart, oldInnerStart + 10, 3, 5),
+        };
+        var next = T("ns::B::New", start: 220, members: [M("x")]) with { Span = new SourceSpan(220, 230, 3, 5) };
+
+        var rename = Assert.Single(Diff([oldOwner, newOwner, old], [oldOwner, newOwner, next]).Types);
+
+        Assert.Equal(new RenameScore(sameNamespace ? 1000 : 800, new MemberJaccard(1, 1), true, sameNamespace, true), rename.Rename);
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    public void Phase5_type_rename_matching_uses_actual_namespaces_and_nonprimary_file_evidence(
+        bool sameFile, bool reversedPair, bool expectedFileMatch)
+    {
+        var old = T("ns.A.Old", file: "a.cs", language: Languages.CSharp, members: [M("x")]) with
+        {
+            Scope = "ns.A", Partial = true, Files = ["a.cs", "old-part.cs"],
+        };
+        var next = T("ns.B.New", file: "b.cs", language: Languages.CSharp, members: [M("x")]) with
+        {
+            Scope = "ns.B", Partial = true, Files = ["b.cs", sameFile ? "old-part.cs" : "new-part.cs"],
+        };
+        var before = WithLocations([old]) with
+        {
+            Namespaces = new Dictionary<(string, string), string> { [(Languages.CSharp, old.Id)] = "ns" },
+        };
+        var after = WithLocations([next]) with
+        {
+            Namespaces = new Dictionary<(string, string), string> { [(Languages.CSharp, next.Id)] = "ns" },
+        };
+        RenamePair[] pairs = sameFile ? [] :
+            [reversedPair ? new("new-part.cs", "old-part.cs", 100) : new("old-part.cs", "new-part.cs", 51)];
+
+        var rename = Assert.Single(ModelDiffer.Diff(before, after, new ChangeSet([], pairs, [], false, [])).Types);
+
+        Assert.Equal(new RenameScore(expectedFileMatch ? 1000 : 800, new MemberJaccard(1, 1), expectedFileMatch, true, true), rename.Rename);
+        Assert.Equal(("a.cs", "b.cs"), (rename.BaseFile, rename.HeadFile));
+    }
+
     static BuiltModel WithLocations(IEnumerable<TypeModel> types)
     {
         var model = Model(types);
