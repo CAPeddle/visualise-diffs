@@ -466,7 +466,7 @@ public class ChangeSetTests
             var diff = Read<DiffFile>(directory, "diff.json");
             Assert.Equal(new TypeCounts(0, 0, 3, 0, 0), diff.Summary.Types);
             Assert.Equal(new MemberCounts(0, 0, 3, 0, bodyChanged), diff.Summary.Members);
-            Assert.Equal(expectedTypes.Select(t => (Languages.Cpp, "class " + t.Name, States.Modified, t.OldFile, t.NewFile)),
+            Assert.Equal(expectedTypes.Select(t => (Languages.Cpp, "class " + t.Name, States.Modified, (string?)t.OldFile, (string?)t.NewFile)),
                 diff.Types.Select(t => (t.Language, t.Id, t.State, t.BaseFile, t.HeadFile)));
             foreach (var (type, expected) in diff.Types.Zip(expectedTypes))
             {
