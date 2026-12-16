@@ -148,14 +148,15 @@ public class ConfigLoaderTests
     }
 
     [Theory]
-    [InlineData("{}")]
-    [InlineData("rename_type: {}")]
-    [InlineData("rename_type: {threshold_milli: 0}")]
-    [InlineData("rename_type: {threshold_milli: 1000}")]
-    [InlineData("rename_type: {weights: {member_jaccard: 700, same_file_or_rename_pair: 100, same_namespace: 100, same_bases: 100}}")]
-    public void Phase5_rename_profile_settings(string yaml)
+    [InlineData("{}", 600, 500, 200, 200, 100)]
+    [InlineData("rename_type: {}", 600, 500, 200, 200, 100)]
+    [InlineData("rename_type: {threshold_milli: 0}", 0, 500, 200, 200, 100)]
+    [InlineData("rename_type: {threshold_milli: 1000}", 1000, 500, 200, 200, 100)]
+    [InlineData("rename_type: {weights: {member_jaccard: 700, same_file_or_rename_pair: 100, same_namespace: 100, same_bases: 100}}",
+        600, 700, 100, 100, 100)]
+    public void Phase5_rename_profile_settings(string yaml, int threshold, int members, int file, int ns, int bases)
     {
-        Assert.Null(Record.Exception(() => { _ = Effective(yaml); }));
+        Assert.Equal(new TypeRenameProfile(threshold, members, file, ns, bases), Effective(yaml).RenameType);
     }
 
     [Theory]

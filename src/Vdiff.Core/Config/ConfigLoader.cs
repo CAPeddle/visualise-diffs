@@ -184,7 +184,41 @@ public static class ConfigLoader
             file.Csharp?.MaxUnresolvedShare ?? DefaultMaxUnresolvedShare,
             Copy(file.CppCli?.Include),
             Copy(file.CppCli?.Exclude),
-            FromFile: true);
+            FromFile: true)
+        {
+            RenameType = MergeRenameType(file.RenameType),
+        };
+    }
+
+    static TypeRenameProfile MergeRenameType(TypeRenameSection? section)
+    {
+        if (section is null)
+        {
+            return TypeRenameProfile.Default;
+        }
+
+        if (section.ThresholdMilli is not (int threshold and >= 0 and <= 1000))
+        {
+            throw new VdiffException($"rename_type.threshold_milli in {FileName} must be an integer between 0 and 1000");
+        }
+
+        if (!section.HasWeights)
+        {
+            return TypeRenameProfile.Default with { ThresholdMilli = threshold };
+        }
+
+        if (section.Weights is not
+            {
+                MemberJaccard: int members and >= 0,
+                SameFileOrRenamePair: int file and >= 0,
+                SameNamespace: int ns and >= 0,
+                SameBases: int bases and >= 0,
+            } || (long)members + file + ns + bases != 1000)
+        {
+            throw new VdiffException($"rename_type.weights in {FileName} must contain four nonnegative integers totaling 1000");
+        }
+
+        return new TypeRenameProfile(threshold, members, file, ns, bases);
     }
 
     /// <summary>

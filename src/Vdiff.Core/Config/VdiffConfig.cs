@@ -7,7 +7,7 @@ namespace Vdiff.Core.Config;
 // spell CSharp as c_sharp, and an alias also keeps the schema independent of the C# property names. Every key
 // may be absent, so each property is nullable; ConfigLoader.Merge turns this into an EffectiveConfig.
 
-/// <summary>The whole <c>.visualise-diffs.yml</c>. Every Phase 4 key is accepted and validated; the comments say which plan consumes it.</summary>
+/// <summary>The supported keys in <c>.visualise-diffs.yml</c>.</summary>
 public sealed class VdiffConfig
 {
     /// <summary>Include globs for changed files of every analysed language; consumed by the scope filter now.</summary>
@@ -33,6 +33,9 @@ public sealed class VdiffConfig
     /// <summary>C++/CLI file globs; consumed by plan 04-08.</summary>
     [YamlMember(Alias = "cpp_cli")]
     public CppCliSection? CppCli { get; set; }
+
+    [YamlMember(Alias = "rename_type")]
+    public TypeRenameSection? RenameType { get; set; }
 }
 
 /// <summary>The <c>default_exclusions</c> switches; an absent switch means on.</summary>
@@ -76,6 +79,49 @@ public sealed class CppCliSection
     public List<string>? Exclude { get; set; }
 }
 
+/// <summary>Overrides for structural type matching, not Git file rename detection.</summary>
+public sealed class TypeRenameSection
+{
+    TypeRenameWeightsSection? weights;
+
+    [YamlMember(Alias = "threshold_milli")]
+    public int? ThresholdMilli { get; set; } = TypeRenameProfile.Default.ThresholdMilli;
+
+    [YamlMember(Alias = "weights")]
+    public TypeRenameWeightsSection? Weights
+    {
+        get => weights;
+        set
+        {
+            weights = value;
+            HasWeights = true;
+        }
+    }
+
+    internal bool HasWeights { get; private set; }
+}
+
+public sealed class TypeRenameWeightsSection
+{
+    [YamlMember(Alias = "member_jaccard")]
+    public int? MemberJaccard { get; set; }
+
+    [YamlMember(Alias = "same_file_or_rename_pair")]
+    public int? SameFileOrRenamePair { get; set; }
+
+    [YamlMember(Alias = "same_namespace")]
+    public int? SameNamespace { get; set; }
+
+    [YamlMember(Alias = "same_bases")]
+    public int? SameBases { get; set; }
+}
+
+public sealed record TypeRenameProfile(
+    int ThresholdMilli, int MemberJaccard, int SameFileOrRenamePair, int SameNamespace, int SameBases)
+{
+    public static TypeRenameProfile Default { get; } = new(600, 500, 200, 200, 100);
+}
+
 /// <summary>The built-in default exclusions, all on unless the config turns one off.</summary>
 public sealed record DefaultExclusionSet(bool Tests, bool Designer, bool Generated, bool BuildOutput, bool Vendored)
 {
@@ -98,6 +144,8 @@ public sealed record EffectiveConfig(
     IReadOnlyList<string> CppCliExclude,
     bool FromFile)
 {
+    public TypeRenameProfile RenameType { get; init; } = TypeRenameProfile.Default;
+
     /// <summary>The built-in defaults: no globs, no macros, every default exclusion on.</summary>
     public static EffectiveConfig Defaults { get; } = new(
         [], [], [], DefaultExclusionSet.AllOn, [], ConfigLoader.DefaultMaxUnresolvedShare, [], [], FromFile: false);
