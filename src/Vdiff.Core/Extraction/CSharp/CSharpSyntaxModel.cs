@@ -44,11 +44,7 @@ public static class CSharpSyntaxModel
     }
 
     /// <summary>A type the walker emitted and the declaration it was read from.</summary>
-    /// <remarks>
-    /// <c>Declaration</c> is null for a delegate, whose declaration is not a base-type declaration and which has no
-    /// base list for the semantic pass to resolve.
-    /// </remarks>
-    internal sealed record WalkedType(ExtractedType Type, BaseTypeDeclarationSyntax? Declaration);
+    internal sealed record WalkedType(ExtractedType Type, MemberDeclarationSyntax Declaration);
 
     /// <summary>
     /// The project's walked types as the extractor outputs them: the parts of each partial type merged into one
@@ -140,7 +136,7 @@ public static class CSharpSyntaxModel
             .SelectMany(p => p.Bases)
             .GroupBy(b => b.Written, StringComparer.Ordinal)
             .OrderBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => new ExtractedBase(g.Key, g.Select(b => b.ResolvedId).FirstOrDefault(id => id is not null)))
+            .Select(MergeBase)
             .ToList();
 
         return first with
@@ -150,7 +146,44 @@ public static class CSharpSyntaxModel
             Modifiers = [.. ordered.SelectMany(p => p.Modifiers).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
             Bases = bases,
             Members = members,
+            TypeDeclarations = [.. ordered.SelectMany(p => p.TypeDeclarations).Distinct()],
         };
+    }
+
+    static ExtractedBase MergeBase(IGrouping<string, ExtractedBase> parts)
+    {
+        var unresolved = new ExtractedBase(parts.Key, null);
+        ExtractedBase? bound = null;
+        HashSet<MemberDeclaration>? locations = null;
+        foreach (var part in parts.Where(p => p.ResolvedId is not null))
+        {
+            if (bound is not null && !string.Equals(bound.ResolvedId, part.ResolvedId, StringComparison.Ordinal))
+            {
+                return unresolved;
+            }
+
+            bound ??= part;
+            if (part.TargetDeclarations is not { } declarations)
+            {
+                continue;
+            }
+
+            if (locations is null)
+            {
+                locations = declarations.ToHashSet();
+            }
+            else if (locations.Overlaps(declarations))
+            {
+                locations.UnionWith(declarations);
+            }
+            else
+            {
+                return unresolved;
+            }
+        }
+
+        return bound is null ? unresolved
+            : bound with { TargetDeclarations = locations is null ? null : [.. locations] };
     }
 
     /// <summary>The access a C# type has when its declaration names none (README Identity, csharp).</summary>
@@ -309,6 +342,7 @@ public static class CSharpSyntaxModel
                 memberModels.AddRange(Enumerators(enumeration).Select(WithDeclaration));
             }
 
+            var span = Span(node);
             var type = new ExtractedType(
                 Languages.CSharp,
                 kind,
@@ -320,10 +354,11 @@ public static class CSharpSyntaxModel
                 isPartial ? [_path] : null,
                 [.. kept.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 [.. bases.Select(written => new ExtractedBase(written, null))],
-                Span(node),
+                span,
                 memberModels)
             {
                 DeclaredNamespace = _declaredNamespace,
+                TypeDeclarations = [new MemberDeclaration(_path, span)],
             };
             _walked.Add(new WalkedType(type, node));
 
@@ -355,6 +390,7 @@ public static class CSharpSyntaxModel
             var access = TypeAccess(modifiers);
             var parameters = Collapse(node.ParameterList);
             var typeParameters = node.TypeParameterList is null ? "" : Collapse(node.TypeParameterList);
+            var span = Span(node);
             var invoke = new ExtractedMember(
                 node.Identifier.ValueText,
                 "method",
@@ -362,7 +398,7 @@ public static class CSharpSyntaxModel
                 WrittenModifiers(node.Modifiers),
                 name + parameters,
                 Collapse(node.ReturnType) + " " + node.Identifier.ValueText + typeParameters + parameters,
-                Span(node),
+                span,
                 null,
                 null);
 
@@ -377,12 +413,13 @@ public static class CSharpSyntaxModel
                 null,
                 [.. modifiers.Where(m => !AccessKeywords.Contains(m)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 [],
-                Span(node),
+                span,
                 [WithDeclaration(invoke)])
             {
                 DeclaredNamespace = _declaredNamespace,
+                TypeDeclarations = [new MemberDeclaration(_path, span)],
             };
-            _walked.Add(new WalkedType(type, null));
+            _walked.Add(new WalkedType(type, node));
         }
 
         ExtractedMember WithDeclaration(ExtractedMember member) =>

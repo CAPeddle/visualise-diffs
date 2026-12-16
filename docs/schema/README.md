@@ -125,11 +125,10 @@ change.
 - The syntax-only C++ extractors (the tracer and the tree-sitter sidecar) set `to` only for a
   unique exact-fqn match or, when there is no exact match, a unique `::`-suffix match among types
   of the same language.
-- The Roslyn C# extractor (Phase 4) resolves bases semantically, so its `to` is the resolved
-  symbol's full id. A written base `Document` in namespace `Synthetic.Orders` gives
-  `class Synthetic.Orders.Document`. A base that resolves to a type the model does not hold (a
-  framework type, or one declared in a project that was not extracted) has no `to`, so every `to`
-  of a model names a type of that model.
+- Roslyn resolves C# bases semantically. `to` names the final model id of the bound declaration,
+  including any repeat suffix. For example, `Document` can resolve to `class Synthetic.Orders.Document`.
+  If the bound declaration is not modeled or does not identify a unique model type, the edge keeps
+  its written `to_name` and omits `to`.
 
 **Association edges.** One rule for every language (D-11 as amended, D-13). Only a member of kind
 `field` can create an `association` edge; properties and events do not. The edge exists only when the

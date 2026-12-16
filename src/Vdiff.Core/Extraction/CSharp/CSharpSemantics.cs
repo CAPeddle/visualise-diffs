@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 using Vdiff.Core.Model;
 using static Vdiff.Core.Extraction.CSharp.CSharpSyntaxModel;
 
@@ -14,29 +15,26 @@ namespace Vdiff.Core.Extraction.CSharp;
 static class CSharpSemantics
 {
     /// <summary>The id of a walked type as ModelBuilder will compute it when it is not repeated: kind, space, fqn.</summary>
-    internal static string WalkedId(ExtractedType type) =>
+    static string WalkedId(ExtractedType type) =>
         type.Kind + " " + (type.Scope.Length == 0 ? type.Name : type.Scope + "." + type.Name);
 
     /// <summary>
     /// The walker's types with each base's <c>ResolvedId</c> and each field's <c>FieldTypeResolvedId</c> set, from
-    /// <paramref name="model"/>. A base resolves only to a type that is in <paramref name="modelledIds"/>, the ids the
-    /// walker emitted for this project, so a framework type or an error type gives no <c>to</c> and every <c>to</c>
-    /// names a type of the model. A field's id is not narrowed to this project (<c>ModelBuilder</c> keeps only an id of
-    /// a modelled <c>csharp</c> type, D-13); see <see cref="FieldTypeId"/> for what it names.
+    /// <paramref name="model"/>. A base carries the exact walked declaration locations so the builder can find the
+    /// surviving model identity. A field's binding stays id-only (D-13); see <see cref="FieldTypeId"/>.
     /// </summary>
     internal static IReadOnlyList<ExtractedType> Resolve(
         SemanticModel model,
         IReadOnlyList<WalkedType> walked,
-        IReadOnlySet<string> modelledIds,
+        IReadOnlyDictionary<(SyntaxTree Tree, TextSpan Span), ExtractedType> modelledDeclarations,
         CancellationToken token)
     {
         var resolved = new List<ExtractedType>(walked.Count);
-        foreach (var (type, declaration) in walked.Select(w => (w.Type, w.Declaration)))
+        foreach (var (type, syntaxNode) in walked)
         {
             token.ThrowIfCancellationRequested();
 
-            // A delegate has no declaration to read (null), no bases and no fields.
-            if (declaration is null)
+            if (syntaxNode is not BaseTypeDeclarationSyntax declaration)
             {
                 resolved.Add(type);
                 continue;
@@ -61,24 +59,49 @@ static class CSharpSemantics
             var bases = type.Bases;
             if (declaration.BaseList is not null && type.Bases.Count > 0)
             {
-                var byWritten = new Dictionary<string, string?>(StringComparer.Ordinal);
+                var byWritten = new Dictionary<string, ExtractedBase>(StringComparer.Ordinal);
                 foreach (var syntax in declaration.BaseList.Types)
                 {
                     var written = Collapse(syntax.Type);
                     if (!byWritten.ContainsKey(written))
                     {
-                        var id = IdOf(model.GetTypeInfo(syntax.Type, token).Type);
-                        byWritten[written] = id is not null && modelledIds.Contains(id) ? id : null;
+                        byWritten[written] = BindBase(written, model.GetTypeInfo(syntax.Type, token).Type, modelledDeclarations);
                     }
                 }
 
-                bases = [.. bases.Select(b => b with { ResolvedId = byWritten.GetValueOrDefault(b.Written) })];
+                bases = [.. bases.Select(b => byWritten.GetValueOrDefault(b.Written) ?? b)];
             }
 
             resolved.Add(type with { Bases = bases, Members = members });
         }
 
         return resolved;
+    }
+
+    static ExtractedBase BindBase(
+        string written, ITypeSymbol? symbol,
+        IReadOnlyDictionary<(SyntaxTree Tree, TextSpan Span), ExtractedType> modelledDeclarations)
+    {
+        if (symbol is not INamedTypeSymbol named || IdOf(named) is not { } symbolId)
+        {
+            return new ExtractedBase(written, null);
+        }
+
+        // Roslyn's tree and character span identify the exact walk result, which already carries repo paths and byte spans.
+        var declarations = named.OriginalDefinition.DeclaringSyntaxReferences
+            .Select(r => modelledDeclarations.GetValueOrDefault((r.SyntaxTree, r.Span)))
+            .OfType<ExtractedType>()
+            .ToList();
+        var ids = declarations.Select(WalkedId).Distinct(StringComparer.Ordinal).ToList();
+        if (ids.Count > 1)
+        {
+            return new ExtractedBase(written, null);
+        }
+
+        return new ExtractedBase(written, ids.Count == 1 ? ids[0] : symbolId)
+        {
+            TargetDeclarations = [.. declarations.SelectMany(d => d.TypeDeclarations).Distinct()],
+        };
     }
 
     /// <summary>

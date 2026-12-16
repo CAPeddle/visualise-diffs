@@ -746,11 +746,10 @@ public sealed class CSharpExtractor : IExtractor
             metadata,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, concurrentBuild: false)
                 .WithNullableContextOptions(NullableContext(project.Nullable)));
-        var modelledIds = parsed
+        var modelledDeclarations = parsed
             .Where(f => !f.Suppressed)
             .SelectMany(f => f.Walked ?? [])
-            .Select(w => CSharpSemantics.WalkedId(w.Type))
-            .ToHashSet(StringComparer.Ordinal);
+            .ToDictionary(w => (w.Declaration.SyntaxTree, w.Declaration.Span), w => w.Type);
 
         // A pack with no assembly that defines System.Object gives no usable semantics at all (Pitfall 11).
         var coreLibraryMissing = compilation.GetSpecialType(SpecialType.System_Object).TypeKind == TypeKind.Error;
@@ -767,7 +766,7 @@ public sealed class CSharpExtractor : IExtractor
             }
 
             var model = compilation.GetSemanticModel(file.Tree);
-            var types = CSharpSemantics.Resolve(model, file.Walked, modelledIds, token);
+            var types = CSharpSemantics.Resolve(model, file.Walked, modelledDeclarations, token);
             var (total, unresolved) = CSharpSemantics.CountReferences(model, (CompilationUnitSyntax)file.Tree.GetRoot(token), token);
             files.Add(new SemanticFile(file, types, unresolved));
             totalReferences += total;
