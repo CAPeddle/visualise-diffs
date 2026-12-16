@@ -59,8 +59,9 @@ The subset cannot express these, so the descriptions state them and tests enforc
 
 - A member's `*_before` field (access, signature, modifiers) is present exactly when the member
   exists on the base side, and its `*_after` field exactly when it exists on the head side.
-- `base_file` is present when a type exists on the base side (states removed, modified, renamed)
-  and `head_file` when it exists on the head side (added, modified, renamed).
+- `base_file` is present exactly when a type exists on the base side (removed, modified, renamed),
+  and `head_file` exactly when it exists on the head side (added, modified, renamed). This is a
+  contract-test rule, not a JSON Schema keyword constraint.
 - `renamed_from` and `rename` are present exactly for state `renamed` (present when the type is
   renamed, absent in every other state); a member's `renamed_from_key` is present exactly for
   member state `renamed`, and absent otherwise.
@@ -74,9 +75,15 @@ The subset cannot express these, so the descriptions state them and tests enforc
 - Unchanged types and unchanged edges are counted, never listed. Unchanged members are never listed.
   Members have no unchanged count. The member and type state enums keep `unchanged` for symmetry.
 - A modified edge's `to_before` and `to_after` rules are under Edge identity below.
-- `score_milli` is `500 * shared / total` (integer division, rounded down, 0 when total is 0),
-  plus 200 when the two types share a file or form a git rename pair, plus 200 for the same
-  namespace, plus 100 for the same base set. The rename threshold is 600.
+- A rename's `score_milli` uses the effective weights: `floor(member_jaccard * shared / total)`,
+  or zero for that term when `total` is zero, plus the weights for true `same_file_or_rename_pair`,
+  `same_namespace` and `same_bases`. The evidence must satisfy `0 <= shared <= total`, and the
+  score must meet or exceed the effective threshold. Defaults are 500, 200, 200 and 100 for
+  those four terms, with a threshold of 600.
+- Only the base commit's `.visualise-diffs.yml` can override `rename_type.threshold_milli` (an
+  integer from 0 to 1000) or `rename_type.weights` (all four named weights, nonnegative integers
+  summing to 1000). The override profile is not serialized: the diff carries only the score
+  and its existing evidence fields.
 
 ### Labels
 
@@ -172,9 +179,9 @@ A type carries three optional or defaulted fields besides its names.
 The tracer writes `partial` false and omits `access` and `files` on every type.
 
 The diff reports no type-level attribute change. `TypeDiff` has no access, modifiers, partial or
-files property. A type is `modified` only when its bases or members differ, and a change to its
-access, modifiers, partial or files alone leaves it unchanged. Phase 5 may add optional type-level
-change fields inside v1.
+files property. A type is `modified` only when its bases or members differ, including a member
+reported as `body-changed`. A change to the type's access, modifiers, partial or files alone
+leaves it unchanged.
 
 Test-side checkers enforce what the subset cannot express. `ModelPresence` checks the type rules
 above (files present exactly when partial, ordinal order, no repeats, `file` equal to `files[0]`,
@@ -182,9 +189,9 @@ no type-level `none`) and that `via` is present exactly on association edges. `D
 checks the diff presence rules (member before and after fields, files per state, rename fields,
 counts, package versions, `via`, and the edge rules under Edge identity).
 
-Open item for the freeze review: `MemberModel` has no `file`, so a member declared in another part
-of a partial type cannot be placed in its file from the model alone. An optional member `file`
-would be an additive change inside v1.
+`MemberModel` has no `file`, so the serialized model alone cannot identify the file of a member
+declared in another part of a partial type. Body-change attribution uses internal declaration
+locations without changing the model or diff shape.
 
 ## Identity
 

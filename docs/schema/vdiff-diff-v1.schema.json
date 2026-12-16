@@ -259,7 +259,7 @@
     },
     "RenameScore": {
       "type": "object",
-      "description": "The evidence behind a rename. score_milli is 500 * shared / total (integer division, 0 when total is 0) plus 200 for same_file_or_rename_pair, 200 for same_namespace and 100 for same_bases; the rename threshold is 600.",
+      "description": "The evidence behind a rename. With the effective profile, score_milli is floor(member_jaccard weight * shared / total), or 0 for that term when total is 0, plus the weights for true same_file_or_rename_pair, same_namespace and same_bases. A rename must meet the effective threshold. The respective weight defaults are 500, 200, 200 and 100, and the threshold defaults to 600.",
       "additionalProperties": false,
       "required": ["score_milli", "member_jaccard", "same_file_or_rename_pair", "same_namespace", "same_bases"],
       "properties": {
