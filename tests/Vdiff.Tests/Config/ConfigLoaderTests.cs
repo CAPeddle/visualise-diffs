@@ -147,6 +147,42 @@ public class ConfigLoaderTests
         Assert.Equal(1m, Effective("csharp: {max_unresolved_share: 1}\n").MaxUnresolvedShare);
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("rename_type: {}")]
+    [InlineData("rename_type: {threshold_milli: 0}")]
+    [InlineData("rename_type: {threshold_milli: 1000}")]
+    [InlineData("rename_type: {weights: {member_jaccard: 700, same_file_or_rename_pair: 100, same_namespace: 100, same_bases: 100}}")]
+    public void Phase5_rename_profile_settings(string yaml)
+    {
+        Assert.Null(Record.Exception(() => { _ = Effective(yaml); }));
+    }
+
+    [Theory]
+    [InlineData("rename_type: {threshold_milli: -1}", "threshold_milli in .visualise-diffs.yml")]
+    [InlineData("rename_type: {threshold_milli: 1001}", "threshold_milli in .visualise-diffs.yml")]
+    [InlineData("rename_type: {threshold_milli: null}", "threshold_milli in .visualise-diffs.yml")]
+    [InlineData("rename_type: {threshold_milli: 0.6}", "wrong value type")]
+    [InlineData("rename_type: {threshold_milli: 2147483648}", "wrong value type")]
+    [InlineData("rename_type: {threshold_milli: secret_payload}", "wrong value type")]
+    [InlineData("rename_type: {weights: null}", "weights in .visualise-diffs.yml")]
+    [InlineData("rename_type: {weights: {member_jaccard: 1000}}", "weights in .visualise-diffs.yml")]
+    [InlineData("rename_type: {weights: {member_jaccard: 1000, same_file_or_rename_pair: 0, same_namespace: 0, same_bases: null}}", "weights in .visualise-diffs.yml")]
+    [InlineData("rename_type: {weights: {member_jaccard: 500, same_file_or_rename_pair: 200, same_namespace: 200, same_bases: 99}}", "weights in .visualise-diffs.yml")]
+    [InlineData("rename_type: {weights: {member_jaccard: 1001, same_file_or_rename_pair: 0, same_namespace: 0, same_bases: -1}}", "weights in .visualise-diffs.yml")]
+    [InlineData("rename_type: {weights: {member_jaccard: 0, same_file_or_rename_pair: 0, same_namespace: 0, same_bases: 0}}", "weights in .visualise-diffs.yml")]
+    [InlineData("rename_type: {weights: {member_jaccard: 2147483647, same_file_or_rename_pair: 2147483647, same_namespace: 1002, same_bases: 0}}", "weights in .visualise-diffs.yml")]
+    [InlineData("rename_type: {weights: {member_jaccard: 2147483648, same_file_or_rename_pair: 0, same_namespace: 0, same_bases: 0}}", "wrong value type")]
+    [InlineData("rename_type: {weights: {secret_key: 10}}", "unknown key")]
+    public void Phase5_rename_profile_settings_reject_invalid_values_without_echoing_them(string yaml, string expected)
+    {
+        var message = Failure(yaml);
+
+        Assert.Contains(expected, message);
+        Assert.DoesNotContain("secret_payload", message);
+        Assert.DoesNotContain("secret_key", message);
+    }
+
     [Fact]
     public void A_list_over_its_cap_in_the_file_is_refused()
     {

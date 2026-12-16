@@ -164,4 +164,27 @@ public class ConfigFromBaseTreeTests
         Assert.DoesNotContain("bogus", stderr);
         Assert.Empty(Directory.GetFileSystemEntries(repo.OutDir));
     }
+
+    [Theory]
+    [InlineData("rename_type: {threshold_milli: 1001}\n", "rename_type.threshold_milli")]
+    [InlineData("rename_type: {threshold_milli: secret_payload}\n", "wrong value type")]
+    [InlineData("rename_type: {weights: {member_jaccard: 1000}}\n", "rename_type.weights")]
+    public void Phase5_rename_invalid_base_config(string yaml, string diagnostic)
+    {
+        using var repo = new SyntheticRepo();
+        repo.Write(ConfigLoader.FileName, yaml);
+        repo.Write(HeaderPath, BaseHeader);
+        var baseId = repo.Commit("base");
+        repo.Write(ConfigLoader.FileName, "rename_type: {threshold_milli: 600}\n");
+        repo.Write(HeaderPath, HeadHeader);
+        var headId = repo.Commit("head");
+
+        var exit = RunCli(repo, baseId, headId, out var stdout, out var stderr);
+
+        Assert.Equal(1, exit);
+        Assert.Contains(diagnostic, stderr);
+        Assert.DoesNotContain("secret_payload", stderr);
+        Assert.DoesNotContain("vdiff: wrote ", stdout);
+        Assert.Empty(Directory.GetFileSystemEntries(repo.OutDir));
+    }
 }
